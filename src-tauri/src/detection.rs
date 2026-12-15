@@ -263,13 +263,25 @@ pub fn log_line(item: &mut Item, raw: &str, line: Option<u64>) -> bool {
         }
         let load = !denied && (agent || RUNTIME.is_match(payload));
         if load && brand(sig) {
-            let event = if payload.to_lowercase().contains("unload")
-                || payload.contains("detached")
-                || payload.contains("unhook")
-                || payload.contains("выгружен")
+            let lower = payload.to_lowercase();
+            if lower.contains("unload")
+                || lower.contains("detach")
+                || lower.contains("unhook")
+                || lower.contains("выгружен")
+                || lower.contains("self-destruct")
             {
-                "Выгрузка"
-            } else if payload.starts_with('-') {
+                item.signal("detach", 3, format!("Запись о выгрузке · {sig}"), line);
+                continue;
+            }
+            if lower.contains("injected")
+                || lower.contains("attached")
+                || lower.contains("инжектирован")
+                || lower.contains("loaded dynamically")
+            {
+                item.signal("attach", 3, format!("Запись о подключении · {sig}"), line);
+                continue;
+            }
+            let event = if payload.starts_with('-') {
                 "Список модов"
             } else {
                 "Событие клиента"

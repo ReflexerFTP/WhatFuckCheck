@@ -63,7 +63,17 @@ impl Item {
         }
         if self.hits.len() < 100
             || level >= 2 && self.hits.len() < 125
-            || matches!(category, "runtime" | "file" | "agent" | "feature") && self.hits.len() < 240
+            || matches!(
+                category,
+                "runtime"
+                    | "file"
+                    | "agent"
+                    | "feature"
+                    | "attach"
+                    | "detach"
+                    | "access"
+                    | "launch"
+            ) && self.hits.len() < 240
         {
             self.hits.push(Hit {
                 level,
@@ -109,6 +119,7 @@ pub struct Snapshot {
 pub struct Report {
     pub history: Vec<Past>,
     pub external_count: u64,
+    pub trace_status: Vec<String>,
     pub standalone: bool,
     pub root: String,
     pub date: u64,
@@ -521,6 +532,7 @@ pub fn enrich(
     storage: &Path,
     external: bool,
     history: bool,
+    traces: bool,
     stop: &AtomicBool,
     mut progress: impl FnMut(usize, usize, &str),
 ) {
@@ -575,6 +587,14 @@ pub fn enrich(
         r.stopped = true;
         return;
     }
+    if traces {
+        progress(0, 0, "Сверка с журналами Windows");
+        crate::traces::inspect(r, stop);
+        if cancelled(stop) {
+            r.stopped = true;
+            return;
+        }
+    }
     r.items.sort_by_key(|i| {
         std::cmp::Reverse((
             i.hits
@@ -620,8 +640,10 @@ fn remember(report: &mut Report, storage: &Path, key: &str, ext: bool) -> io::Re
             continue;
         }
         for h in &i.hits {
-            if matches!(h.category.as_str(), "file" | "runtime")
-                || h.category == "feature" && h.level == 3
+            if matches!(
+                h.category.as_str(),
+                "file" | "runtime" | "launch" | "access" | "detach" | "attach"
+            ) || h.category == "feature" && h.level == 3
             {
                 fresh.push(Past {
                     date: report.date,

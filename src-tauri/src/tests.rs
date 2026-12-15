@@ -293,6 +293,7 @@ fn history_retains_events_not_chat() {
         p,
         false,
         true,
+        false,
         &AtomicBool::new(false),
         |_, _, _| {},
     );
@@ -304,6 +305,7 @@ fn history_retains_events_not_chat() {
         p,
         false,
         true,
+        false,
         &AtomicBool::new(false),
         |_, _, _| {},
     );
@@ -369,7 +371,8 @@ fn local_samples() {
             &stop,
             |_, _, _| {},
         );
-        engine::enrich(&mut r, t.path(), true, false, &stop, |_, _, _| {});
+        engine::enrich(&mut r, t.path(), true, false, true, &stop, |_, _, _| {});
+        println!("Trace status {:?}", r.trace_status);
         for i in &r.items {
             if i.level >= 2 && (i.kind == "mods" || i.kind == "logs" || i.kind == "config") {
                 println!(
@@ -429,4 +432,48 @@ fn config_comments_and_binary_cache() {
     let l = r.items.iter().find(|i| i.kind == "logs").unwrap();
     assert!(l.hits.iter().any(|h| h.line == Some(2)));
     assert!(l.hits.iter().any(|h| h.positions == [3, 4]));
+}
+#[test]
+fn unload_after_injection() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(
+        p.join("logs/previous.log"),
+        "Doomsday successfully injected\nDoomsday detached\n[CHAT] Doomsday attached\n",
+    )
+    .unwrap();
+    let mut r = run(&d);
+    assert!(r.items[0]
+        .hits
+        .iter()
+        .any(|h| h.category == "attach" && h.line == Some(1)));
+    assert!(r.items[0]
+        .hits
+        .iter()
+        .any(|h| h.category == "detach" && h.line == Some(2)));
+    assert!(r.items[0]
+        .hits
+        .iter()
+        .any(|h| h.category == "chat" && h.line == Some(3)));
+    engine::enrich(
+        &mut r,
+        p,
+        false,
+        true,
+        false,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    fs::remove_file(p.join("logs/previous.log")).unwrap();
+    let mut after = run(&d);
+    engine::enrich(
+        &mut after,
+        p,
+        false,
+        true,
+        false,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    assert_eq!(after.history.len(), 2);
 }

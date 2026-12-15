@@ -133,6 +133,7 @@ pub fn search(deep: bool, stop: impl Fn() -> bool, mut progress: impl FnMut(&Fou
             "APPDATA",
             &[
                 ".minecraft",
+                ".pulse/game/instances",
                 ".tlauncher",
                 "PrismLauncher/instances",
                 "ModrinthApp/profiles",

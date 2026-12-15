@@ -6,6 +6,7 @@ mod engine;
 mod logs;
 #[cfg(test)]
 mod tests;
+mod traces;
 use std::{
     collections::BTreeSet,
     fs,
@@ -100,6 +101,7 @@ async fn check(
     online: bool,
     external: bool,
     history: bool,
+    traces: bool,
     on_event: Channel<(usize, usize, String)>,
 ) -> Result<serde_json::Value, String> {
     let st = state.inner().clone();
@@ -132,6 +134,7 @@ async fn check(
             &storage,
             external,
             history,
+            traces,
             &st.scan_stop,
             |i, n, file| {
                 let _ = on_event.send((i, n, file.to_owned()));
@@ -209,6 +212,7 @@ async fn export_report(state: tauri::State<'_, Arc<State>>) -> Result<bool, Stri
 }
 #[tauri::command]
 async fn check_jar(
+    traces: bool,
     state: tauri::State<'_, Arc<State>>,
 ) -> Result<Option<serde_json::Value>, String> {
     let st = state.inner().clone();
@@ -235,6 +239,12 @@ async fn check_jar(
                 return Err("Ссылка пропущена".into());
             }
             r.items.push(engine::inspect_external(&p, &st.scan_stop));
+            if engine::cancelled(&st.scan_stop) {
+                return Ok(None);
+            }
+        }
+        if traces {
+            traces::inspect(&mut r, &st.scan_stop);
             if engine::cancelled(&st.scan_stop) {
                 return Ok(None);
             }

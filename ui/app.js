@@ -14,7 +14,7 @@ const esc=s=>String(s).replace(/[\u202a-\u202e\u2066-\u2069]/g,'�').replaceAll
 const num=n=>n.toLocaleString('ru-RU');
 const date=t=>new Date(t*1000).toLocaleString('ru-RU');
 const kinds={logs:'Логи',mods:'Моды',external:'Внешний JAR',config:'Конфиг',crash:'Сбой'};
-const settings=['deep','external','history','online'];
+const settings=['deep','external','traces','history','online'];
 let paths=[],report=null,busy='',ran=false,page=0,timer,generation=0,mode='all';
 function notify(s){$('toast').textContent=String(s);$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
 function tab(show){
@@ -78,33 +78,39 @@ async function run(root){
  if(n){$('state').textContent='Файлы · '+num(i)+' / '+num(n);$('progress').max=n;$('progress').value=i}
  };
  try{
- const r=root?await invoke('check',{root,online:$('online').checked,history:$('history').checked,external:$('external').checked,onEvent:chan}):await invoke('check_jar');
+ const r=root?await invoke('check',{root,online:$('online').checked,history:$('history').checked,external:$('external').checked,traces:$('traces').checked,onEvent:chan}):await invoke('check_jar',{traces:$('traces').checked});
  if(!r)return;
  if(r.stopped){notify('Проверка остановлена');return}
  report=r;summary();changeView(r.items.some(direct)?'signals':'all');tab(true);
  }catch(e){notify(e)}finally{setMode('')}
 }
-const direct=i=>i.hits.some(h=>['file','runtime','feature'].includes(h.category)&&h.level>=2);
+const direct=i=>i.hits.some(h=>['file','runtime','feature','attach','detach','launch','access'].includes(h.category)&&h.level>=2);
 const groups={signals:'Совпадения',agents:'JVM',review:'Замечания',chat:'Чат',past:'История',all:'Все файлы'};
 function list(key){
  if(key==='past')return report.history.map(p=>({path:p.path,date:p.date,description:date(p.date),kind:'past',hits:[{...p,level:1,positions:p.line?[p.line]:[],count:1}],level:1}));
- return report.items.filter(i=>key==='signals'?direct(i):key==='agents'?i.hits.some(h=>h.category==='agent'):key==='review'?i.hits.some(h=>h.category==='other'&&h.level>=2)&&!direct(i):key==='chat'?i.hits.some(h=>h.category==='chat'):true)
+ return report.items.filter(i=>key==='signals'?direct(i):key==='agents'?i.hits.some(h=>['agent','launch','access','attach','detach'].includes(h.category)):key==='review'?i.hits.some(h=>h.category==='other'&&h.level>=2)&&!direct(i):key==='chat'?i.hits.some(h=>h.category==='chat'):true)
 }
 function changeView(key){
  mode=key;page=0;for(let id of ['category','severity','query'])$(id).value='';
  $('tabs').innerHTML=Object.entries(groups).filter(([k])=>!report.standalone||!['chat','past'].includes(k)).map(([k,name])=>'<button data-group="'+k+'" class="'+(k===key?'selected':'')+'">'+name+' <span>'+num(list(k).length)+'</span></button>').join('');
- $('hint').textContent=({signals:'Совпадение JAR не доказывает запуск.',agents:'Подключение агента само по себе не доказывает использование чита.',chat:'Упоминания в чате не подтверждают запуск.',past:'Совпадения прошлых проверок, которых нет в текущем отчёте.',review:'Изменения файлов, ошибки чтения и сбои игры.'})[key]||'';
- $('category').hidden=key==='past';$('severity').hidden=key!=='all';
+ $('hint').textContent=({signals:'Совпадение JAR не доказывает запуск.',agents:'Запуск архива, обращение к файлу и подключение к игре учитываются отдельно.',chat:'Упоминания в чате не подтверждают запуск.',past:'Совпадения прошлых проверок, которых нет в текущем отчёте.',review:'Изменения файлов, ошибки чтения и сбои игры.'})[key]||'';
+ $('category').hidden=key==='past'||report.standalone;$('severity').hidden=key!=='all';
  results();
 }
 $('tabs').onclick=e=>{let b=e.target.closest('button');if(b)changeView(b.dataset.group)};
 function summary(){
  const a=report.items;
- let info=[date(report.date),num(a.filter(x=>x.hash&&(!report.external_count||x.kind!=='external')).length)+' файлов',num(a.reduce((n,x)=>n+x.lines,0))+' строк'];
+ let info=[date(report.date),'Файлы · '+num(a.filter(x=>x.hash&&(!report.external_count||x.kind!=='external')).length)];
+ const lines=a.reduce((n,x)=>n+x.lines,0);if(lines)info.push('Строки · '+num(lines));
  if(report.external_count)info.push('JAR в загрузках · '+report.external_count);
+ const events=a.flatMap(x=>x.hits.map(h=>h.category));
+ const traceInfo=report.trace_status.length?'<div>'+esc(report.trace_status.join(' / '))+'</div>':'';
+ let activity=events.includes('detach')?'Есть запись о выгрузке':events.includes('attach')?'Есть запись о подключении':events.includes('launch')?'Найден запуск JAR по пути. Инжект не подтверждён.':events.includes('access')?'Java обращалась к пути JAR. Инжект не подтверждён.':report.standalone?'Запуск не установлен':'Прямых записей об инжекте не найдено';
+ if(!report.trace_status.length&&report.standalone)activity='Проверено содержимое JAR';
+ info.push(activity);
  if(!report.standalone)info.push(report.previous?'Снимок от '+date(report.previous):'Без снимка');
  const partial=a.filter(x=>x.partial).length;
- $('summary').innerHTML='<div id="rootPath" title="'+esc(report.root)+'">'+esc(report.root)+'</div>'+info.join(' &nbsp; / &nbsp; ')+
+ $('summary').innerHTML='<div id="rootPath" title="'+esc(report.root)+'">'+esc(report.root)+'</div>'+info.join(' &nbsp; / &nbsp; ')+traceInfo+
  (partial?'<div class="l2">Проверены не полностью · '+partial+'</div>':'')+report.warnings.map(x=>'<div class="l2">'+esc(x)+'</div>').join('');
  $('snapshot').hidden=report.standalone;
  $('snapshot').disabled=a.some(i=>i.kind!=='external'&&i.partial)||!a.some(i=>i.kind!=='external'&&i.hash)||report.warnings.some(w=>w.startsWith('Не прочитано'));
@@ -112,12 +118,12 @@ function summary(){
 function detail(i){
  const base=i.path.split(/[\\/]/).pop();
  const sorted=i.hits.slice().sort((a,b)=>b.level-a.level);
- const top=mode==='chat'?sorted.find(h=>h.category==='chat'):mode==='agents'?sorted.find(h=>h.category==='agent'):sorted.find(h=>h.category!=='other'&&h.level>=2)||sorted[0];
- const tag=mode==='agents'?'Агент JVM':mode==='past'?'Ранее':mode==='chat'?'Чат':i.partial?'Неполный анализ':({file:'Файл',runtime:'Событие',agent:'Агент JVM',feature:'Модуль',chat:'Чат',mention:'Упоминание'})[top?.category]||(['Без замечаний','Сведения',i.kind==='crash'?'Сбой':'Замечание','Высокий риск'][i.level]);
- const caption=[kinds[i.kind],i.description,top?.message||i.origin||'',top?.line?'стр. '+num(top.line):''].filter(Boolean).join(' · ');
+ const top=mode==='chat'?sorted.find(h=>h.category==='chat'):mode==='agents'?sorted.find(h=>['access','launch','attach','detach','agent'].includes(h.category)):sorted.find(h=>h.category!=='other'&&h.level>=2)||sorted[0];
+ const tag=mode==='past'?'Ранее':mode==='chat'?'Чат':i.partial?'Неполный анализ':({file:'JAR',access:'Обращение',launch:'Запуск JAR',attach:'Подключение',detach:'Выгрузка',runtime:'Событие',agent:'Агент JVM',feature:'Модуль',chat:'Чат',mention:'Упоминание'})[top?.category]||(['Без замечаний','Сведения',i.kind==='crash'?'Сбой':'Замечание','Высокий риск'][i.level]);
+ const caption=[kinds[i.kind],i.description&&top?.message?.startsWith(i.description)?'':i.description,top?.message||i.origin||'',top?.line?'стр. '+num(top.line):''].filter(Boolean).join(' · ');
  return '<details><summary><div class="file"><strong title="'+esc(i.path)+'">'+esc(base)+'</strong><small title="'+esc(caption)+'">'+esc(caption)+'</small></div><span class="tag l'+(mode==='chat'?1:i.level)+'">'+tag+'</span>'+icon('down')+'</summary><div class="details">'+
  sorted.map(h=>'<div class="hit l'+h.level+'">'+esc(h.message)+(h.count>1?' (×'+num(h.count)+')':'')+(h.positions.length?'<small>Стр. '+h.positions.map(num).join(', ')+(h.count>h.positions.length?' …':'')+'</small>':'')+'</div>').join('')+
- '<p>'+esc(i.path)+(i.hash?' · '+num(i.size)+' байт':'')+(i.lines?' · '+num(i.lines)+' строк':'')+(i.classes?' · '+num(i.classes)+' классов':'')+'</p>'+
+ '<p>'+esc(i.path)+(i.hash?' · '+num(i.size)+' байт':'')+(i.lines?' · строк '+num(i.lines):'')+(i.classes?' · классов '+num(i.classes):'')+'</p>'+
  (i.origin?'<p>'+esc(i.origin)+'</p>':'')+(i.hash?'<p>SHA-512 &nbsp; <code>'+esc(i.hash)+'</code></p>':'')+'</div></details>';
 }
 function results(){
