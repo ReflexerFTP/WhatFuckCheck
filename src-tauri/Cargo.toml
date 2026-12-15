@@ -29,4 +29,3 @@ opt-level = 2
 strip = true
 [profile.dev]
 debug = 0
-
