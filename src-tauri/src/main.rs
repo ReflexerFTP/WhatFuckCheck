@@ -3,6 +3,7 @@ mod archive;
 mod detection;
 mod discovery;
 mod engine;
+mod jvm;
 mod logs;
 #[cfg(test)]
 mod tests;
@@ -259,7 +260,10 @@ async fn check_jar(
 fn main() {
     tauri::Builder::default()
         .manage(Arc::new(State::default()))
+        .manage(jvm::Active::default())
         .invoke_handler(tauri::generate_handler![
+            jvm::jvm_info,
+            jvm::jvm_action,
             discover,
             cancel,
             select_folder,

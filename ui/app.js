@@ -18,11 +18,71 @@ const settings=['deep','external','traces','history','online'];
 let paths=[],report=null,busy='',ran=false,page=0,timer,generation=0,mode='all';
 function notify(s){$('toast').textContent=String(s);$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
 function tab(show){
- $('report').hidden=!show;$('home').hidden=show;
- $('reportTab').classList.toggle('selected',show);$('homeTab').classList.toggle('selected',!show);
+ const current=show==='jvm'?'jvm':show?'report':'home';
+ for(const name of ['home','jvm','report']){
+  $(name).hidden=current!==name;
+  $(name+'Tab').classList.toggle('selected',current===name);
+ }
  window.scrollTo(0,0);
 }
-$('homeTab').onclick=$('back').onclick=()=>tab(false);$('reportTab').onclick=()=>tab(true);
+const isJvm=()=>report?.items[0]?.kind==='jvm';
+$('homeTab').onclick=()=>tab(false);$('reportTab').onclick=()=>tab(true);
+$('back').onclick=()=>isJvm()?showJvm():tab(false);
+$('jvmTab').onclick=showJvm;
+let jvmBusy=false;
+function showJvm(){
+ tab('jvm');
+ if(!$('jvmTab').classList.contains('recording'))$('jvmDownloads').checked=$('external').checked;
+ handleJvm('refresh');
+}
+function renderJvm(info){
+ const {active,processes,sessions,jdk}=info;
+ const pid=active?active.split('_')[1]:$('pid').value;
+ $('pid').innerHTML=processes.map(([id,n])=>'<option value="'+id+'">'+esc(n)+' · PID '+id+'</option>').join('')||'<option value="">Нет процессов Java</option>';
+ if(processes.some(([id])=>String(id)===pid))$('pid').value=pid;
+ $('jvmTab').classList.toggle('recording',!!active);
+ $('quick').hidden=$('record').hidden=!!active;
+ $('finish').hidden=!active;
+ $('pid').disabled=$('jvmDownloads').disabled=!!active||!jdk;
+ $('quick').disabled=$('record').disabled=!jdk||!processes.length;
+ $('finish').disabled=$('importJfr').disabled=!jdk;
+ $('jvmStatus').textContent=!jdk?'Установите JDK 21 или новее в Program Files.':active?
+  'Идёт запись · PID '+pid+' · с '+new Date(Number(active.split('_')[2].split('.')[0])).toLocaleTimeString('ru-RU'):
+  !processes.length?'Запустите Minecraft и нажмите «Обновить».':'Быстрая проверка видит текущее состояние JVM. Прошлые события могут быть недоступны.';
+ $('sessions').innerHTML=sessions.map(file=>{
+  const m=/^WFC_(\d+)_(\d+)\.jfr$/.exec(file);
+  const label=m?new Date(Number(m[2])).toLocaleString('ru-RU')+' · PID '+m[1]:file;
+  return '<div class="entry">'+icon('file')+'<div title="'+esc(file)+'">'+esc(label)+'</div><button data-session="'+esc(file)+'" '+(jdk?'':'disabled')+'>Проверить</button></div>';
+ }).join('')||'<div class="empty">Сохранённых записей пока нет</div>';
+}
+async function handleJvm(action,file=''){
+ if(jvmBusy||busy)return;
+ jvmBusy=true;
+ $('homeTab').disabled=$('reportTab').disabled=$('jvmTab').disabled=true;
+ $('jvm').inert=true;
+ $('jvmStatus').textContent=({refresh:'Поиск процессов…',start:'Запуск записи…',quick:'Проверка JVM…',finish:'Завершение записи…'})[action]||'Чтение записи…';
+ let error='';
+ try{
+  if(action!=='refresh'){
+   const r=await invoke('jvm_action',{action,pid:Number($('pid').value),file,downloads:$('jvmDownloads').checked});
+   if(r){report=r;summary();changeView('all');tab(true)}
+  }
+ }catch(e){error=String(e)}
+ try{renderJvm(await invoke('jvm_info'))}
+ catch(e){error=error||String(e)}
+ finally{
+  if(error)$('jvmStatus').textContent=error;
+  jvmBusy=false;$('jvm').inert=false;
+  $('homeTab').disabled=$('jvmTab').disabled=false;$('reportTab').disabled=!report;
+ }
+}
+for(const [id,action] of Object.entries({refreshJvm:'refresh',quick:'quick',record:'start',finish:'finish',importJfr:'import'})){
+ $(id).onclick=()=>handleJvm(action);
+}
+$('sessions').onclick=e=>{
+ const b=e.target.closest('[data-session]');
+ if(b&&!b.disabled)handleJvm('open',b.dataset.session);
+};
 for(const id of settings){
  const key='wfc.'+id;
  if(localStorage.getItem(key)!=null)$(id).checked=localStorage.getItem(key)==='true';
@@ -39,6 +99,7 @@ function setMode(m){
  $('state').textContent=m==='search'?'Поиск клиентов':'Проверка';
  $('lead').textContent=m==='search'?'':'Чтение файлов…';
  $('reportTab').disabled=!report||!!m;
+ $('jvmTab').disabled=!!m;
  for(let id of [...settings,'jar','add'])$(id).disabled=!!m;
  $('process').hidden=!m;$('progress').removeAttribute('value');
  renderPaths();
@@ -92,6 +153,11 @@ function list(key){
 }
 function changeView(key){
  mode=key;page=0;for(let id of ['category','severity','query'])$(id).value='';
+ for(const node of document.querySelectorAll('#tabs,.filters,#hint,.pages'))node.hidden=isJvm();
+ if(isJvm()){
+  $('results').innerHTML='<div class="details">'+report.items[0].hits.map(h=>'<div class="hit l'+h.level+'">'+esc(h.message)+'</div>').join('')+'</div>';
+  return;
+ }
  $('tabs').innerHTML=Object.entries(groups).filter(([k])=>!report.standalone||!['chat','past'].includes(k)).map(([k,name])=>'<button data-group="'+k+'" class="'+(k===key?'selected':'')+'">'+name+' <span>'+num(list(k).length)+'</span></button>').join('');
  $('hint').textContent=({signals:'Совпадение JAR не доказывает запуск.',agents:'Запуск архива, обращение к файлу и подключение к игре учитываются отдельно.',chat:'Упоминания в чате не подтверждают запуск.',past:'Совпадения прошлых проверок, которых нет в текущем отчёте.',review:'Изменения файлов, ошибки чтения и сбои игры.'})[key]||'';
  $('category').hidden=key==='past'||report.standalone;$('severity').hidden=key!=='all';
@@ -100,6 +166,17 @@ function changeView(key){
 $('tabs').onclick=e=>{let b=e.target.closest('button');if(b)changeView(b.dataset.group)};
 function summary(){
  const a=report.items;
+ $('back').setAttribute('aria-label',isJvm()?'К записям JVM':'К сканеру');
+ if(isJvm()){
+  $('snapshot').hidden=true;
+  const events=a[0].hits.map(h=>h.category);
+  const strong=events.includes('dd_link')||events.includes('dd_stack');
+  const title=strong?'Есть признаки связи с Doomsday':events.includes('dynamic')?'Динамический агент · связь с Doomsday не установлена':events.includes('class_set')?'Совпадение классов · инжект не подтверждён':'Инжект Doomsday не подтверждён';
+  $('summary').innerHTML='<div class="verdict l'+(strong?3:events.includes('dynamic')||events.includes('class_set')?2:1)+'">'+title+'</div>'+
+   '<div class="sessionInfo">'+esc(report.root)+'<div>'+esc(report.trace_status.join(' / '))+'</div>'+
+   (a[0].partial?'<div class="l2">Запись проверена не полностью</div>':'')+report.warnings.map(x=>'<div class="l2">'+esc(x)+'</div>').join('')+'</div>';
+  return;
+ }
  let info=[date(report.date),'Файлы · '+num(a.filter(x=>x.hash&&(!report.external_count||x.kind!=='external')).length)];
  const lines=a.reduce((n,x)=>n+x.lines,0);if(lines)info.push('Строки · '+num(lines));
  if(report.external_count)info.push('JAR в загрузках · '+report.external_count);

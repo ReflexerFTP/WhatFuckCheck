@@ -1,5 +1,7 @@
 //! Passive checks only. No JVM attach, agent, process memory access or audit policy changes.
-use crate::engine::{cancelled, Item, Report};
+#[cfg(test)]
+use crate::engine::Item;
+use crate::engine::{cancelled, Report};
 use regex::Regex;
 use std::{
     fs,

@@ -4,6 +4,8 @@
 *.exe
 *.log
 *.jar
+*.jfr
+*.class
 .env
 .vscode/
 .idea/

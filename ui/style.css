@@ -26,6 +26,16 @@ h1{font-size:25px;font-weight:600;letter-spacing:-.65px;margin-right:auto}
 .primary{background:#f2f3f4;color:#121315;border-color:transparent;font-weight:600}
 .primary:hover:not(:disabled){background:#dcdde0}
 #start{min-width:109px}
+#jvm .heading{margin-bottom:12px}
+#jvm h2{margin-right:auto;font-size:17px;font-weight:580}
+#jvmControls{margin:20px 0 12px}
+#pid{flex:1}
+#jvm label{font-size:13px;color:#c0c3ca;margin:12px 0 34px}
+#sessions{margin-bottom:12px}
+#sessions .entry{padding-block:11px}
+#jvmTab.recording::after{content:"";width:7px;height:7px;border-radius:50%;background:#ff8585}
+#summary .verdict{font-size:17px;margin:17px 0 6px;font-weight:550}
+#summary .sessionInfo{margin-bottom:18px}
 .options{gap:26px;margin:22px 0 24px;color:#c0c3ca;font-size:13px}
 label{gap:8px}
 input[type=checkbox]{accent-color:#e0e1e4;width:15px;height:15px;margin:0}

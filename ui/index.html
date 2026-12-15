@@ -5,8 +5,8 @@
 </head><body>
 <header><div class="wrap bar">
 <div class="brand"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M2 8V2h6m8 0h6v6M2 16v6h6m8 0h6v-6M6.5 12l3.5 3.5L18 8"/></svg>WhatFuckCheck</div>
-<nav><button id="homeTab" class="selected">Сканер</button><button id="reportTab" disabled>Отчёт</button></nav>
-<small>v1.1.1</small>
+<nav><button id="homeTab" class="selected">Сканер</button><button id="jvmTab">Сеанс JVM</button><button id="reportTab" disabled>Отчёт</button></nav>
+<small>v1.2.0</small>
 </div></header>
 <main class="wrap">
 <section id="home">
@@ -24,6 +24,19 @@
 <div id="process" hidden><div class="row"><strong id="state"></strong><small id="lead"></small></div><progress id="progress"></progress></div>
 <div id="paths" class="box"></div>
 <div id="searchInfo"></div>
+</section>
+<section id="jvm" hidden>
+<div class="row heading"><h1>Проверка инжекта</h1><button id="refreshJvm">Обновить</button></div>
+<small>Выберите процесс Minecraft. Чтобы найти следы после выгрузки, начните запись до подключения агента.</small>
+<div class="row" id="jvmControls">
+<select id="pid" aria-label="Процесс Java"></select>
+<button id="quick">Проверить сейчас</button><button id="record" class="primary">Начать запись</button>
+<button id="finish" class="primary" hidden>Завершить и проверить</button></div>
+<small id="jvmStatus" role="status"></small>
+<label><input id="jvmDownloads" type="checkbox"> Сверять SHA-512 образца с JAR в загрузках во время записи</label>
+<div class="row heading"><h2>Записи на этом компьютере</h2><button id="importJfr"><i data-i="file"></i>Открыть JFR</button></div>
+<div id="sessions" class="box"></div>
+<small>Запись длится до 2 часов. Файлы JFR могут содержать личные данные.</small>
 </section>
 <section id="report" hidden>
 <div class="row heading"><button id="back" aria-label="К сканеру"><i data-i="back"></i></button><h1>Отчёт</h1>
