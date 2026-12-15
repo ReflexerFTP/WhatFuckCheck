@@ -50,75 +50,65 @@ fn drives() -> Vec<PathBuf> {
     vec![]
 }
 
+pub fn server(p: &Path) -> bool {
+    [
+        "server.properties",
+        "eula.txt",
+        "bukkit.yml",
+        "spigot.yml",
+        "paper.yml",
+        "purpur.yml",
+        "paper-global.yml",
+        "velocity.toml",
+        "waterfall.yml",
+        "minecraft_server.jar",
+        "server.jar",
+        "banned-ips.json",
+        "banned-players.json",
+        "plugins/bStats",
+        "config/paper-global.yml",
+    ]
+    .iter()
+    .any(|name| p.join(name).exists())
+        || (p.join("plugins").is_dir()
+            && ["world", "world_nether", "logs", "libraries"]
+                .iter()
+                .any(|n| p.join(n).is_dir()))
+}
+
 pub fn looks_like(p: &Path) -> bool {
-    let n = p
+    let has = |d: &str| p.join(d).is_dir();
+    let client = ["options.txt", "optionsof.txt", "servers.dat", "hotbar.nbt"]
+        .iter()
+        .any(|f| p.join(f).is_file());
+    let launch = [
+        "launcher_profiles.json",
+        "launcher_profiles_microsoft_store.json",
+        "instance.cfg",
+        "profile.json",
+    ]
+    .iter()
+    .any(|f| p.join(f).is_file());
+    let active = has("mods") || has("logs") || has("crash-reports");
+    let resources = [
+        "screenshots",
+        "saves",
+        "resourcepacks",
+        "shaderpacks",
+        "server-resource-packs",
+    ]
+    .iter()
+    .filter(|d| has(d))
+    .count();
+    let game = has("versions") && (has("libraries") || has("assets"));
+    let named = p
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
-        .to_lowercase();
-    let has = |s: &str| p.join(s).is_dir();
-    if p.join("options.txt").is_file()
-        && [
-            "logs",
-            "mods",
-            "saves",
-            "resourcepacks",
-            "versions",
-            "config",
-            "screenshots",
-        ]
-        .iter()
-        .any(|d| has(d))
-    {
-        return true;
-    }
-    if [
-        "launcher_profiles.json",
-        "launcher_profiles_microsoft_store.json",
-        "minecraft.jar",
-        "servers.dat",
-        "optionsof.txt",
-    ]
-    .iter()
-    .any(|f| p.join(f).is_file())
-    {
-        return true;
-    }
-    if has("versions") && (has("assets") || has("libraries")) {
-        return true;
-    }
-    if has("mods") && (has("config") || has("resourcepacks") || has("saves") || has("logs")) {
-        return true;
-    }
-    if has("crash-reports") && (has("logs") || has("mods")) {
-        return true;
-    }
-    if has("logs")
-        && p.join("logs/latest.log").is_file()
-        && (has("config")
-            || has("resourcepacks")
-            || has("saves")
-            || p.join("server.properties").exists())
-    {
-        return true;
-    }
-    if n.contains("minecraft") || p.join("instance.cfg").exists() || p.join("profile.json").exists()
-    {
-        return [
-            "mods",
-            "versions",
-            "crash-reports",
-            "logs",
-            "resourcepacks",
-            "saves",
-            "assets",
-            "config",
-            "javaDownloads",
-        ]
-        .iter()
-        .any(|d| has(d));
-    }
-    false
+        .eq_ignore_ascii_case(".minecraft");
+    let candidate = client && (active || resources > 0 || game)
+        || active && (launch || game || resources >= 2 || named && resources >= 1);
+    candidate && !server(p)
 }
 
 #[derive(Default, Serialize, Clone)]
@@ -130,7 +120,7 @@ pub struct Found {
 }
 impl Found {
     fn check(&mut self, p: &Path) {
-        if !linked(p) && looks_like(p) {
+        if !self.paths.contains(p.to_string_lossy().as_ref()) && !linked(p) && looks_like(p) {
             self.paths.insert(p.to_string_lossy().into_owned());
         }
     }
@@ -205,6 +195,7 @@ pub fn search(deep: bool, stop: impl Fn() -> bool, mut progress: impl FnMut(&Fou
                     && entry.path().is_dir()
                     && !linked(&entry.path())
                 {
+                    out.check(&entry.path().join("Minecraft"));
                     roots.push((entry.path(), 5))
                 }
             }
@@ -242,6 +233,13 @@ pub fn search(deep: bool, stop: impl Fn() -> bool, mut progress: impl FnMut(&Fou
                         | ".git"
                         | "node_modules"
                         | "windowsapps"
+                        | "backups"
+                        | "rx-snapshots"
+                        | "rx-mod-backups"
+                        | "plugins"
+                        | "server-resource-packs"
+                        | "world_nether"
+                        | "world_the_end"
                 ) || entry_linked(&e)
                 {
                     it.skip_current_dir();

@@ -49,17 +49,22 @@ struct Review {
     odd: u64,
     meta: bool,
     api: BTreeSet<usize>,
-    signals: BTreeMap<usize, String>,
+    signals: BTreeMap<String, String>,
     short_members: u64,
     members: u64,
     malformed: u64,
     runtime_exec: bool,
     nested: u64,
+    top_odd: u64,
+    top_classes: u64,
+    target_esp: bool,
+    combat_fx: bool,
+    jump_fx: bool,
 }
 fn collect(b: &[u8], s: &mut Review, source: &str) {
     for m in MATCH.find_iter(b) {
         s.signals
-            .entry(m.pattern().as_usize())
+            .entry(crate::detection::canonical(SIGS[m.pattern().as_usize()]).to_owned())
             .or_insert_with(|| source.chars().take(240).collect());
     }
     for m in API.find_iter(b) {
@@ -187,8 +192,48 @@ fn metadata(name: &str, b: &[u8]) -> String {
     }
     String::new()
 }
+// Some Java ZIP writers copy local timestamp flags without the optional values
+// into the central directory. Ignore only this extra field in a bounded copy.
+fn compatible_zip<R: Read + Seek>(f: &mut R) -> Option<Vec<u8>> {
+    f.rewind().ok()?;
+    let mut data = Vec::new();
+    f.take(64 * 1024 * 1024 + 1).read_to_end(&mut data).ok()?;
+    if data.len() > 64 * 1024 * 1024 {
+        return None;
+    }
+    let end = data.windows(4).rposition(|w| w == b"PK\x05\x06")?;
+    let word =
+        |d: &[u8], i: usize| Some(u16::from_le_bytes(d.get(i..i + 2)?.try_into().ok()?) as usize);
+    let count = word(&data, end + 10)?;
+    let mut at = u32::from_le_bytes(data.get(end + 16..end + 20)?.try_into().ok()?) as usize;
+    let mut fixed = false;
+    for _ in 0..count {
+        if data.get(at..at + 4)? != b"PK\x01\x02" {
+            return None;
+        }
+        let mut pos = at + 46 + word(&data, at + 28)?;
+        let end_extra = pos + word(&data, at + 30)?;
+        if end_extra > end {
+            return None;
+        }
+        at = end_extra + word(&data, at + 32)?;
+        while pos + 4 <= end_extra {
+            let size = word(&data, pos + 2)?;
+            if pos + 4 + size > end_extra {
+                return None;
+            }
+            if word(&data, pos)? == 0x5455 && size == 1 && data[pos + 4] != 0 {
+                data[pos + 4] = 0;
+                fixed = true;
+            }
+            pos += size + 4;
+        }
+    }
+    fixed.then_some(data)
+}
+
 fn walk<R: Read + Seek>(
-    f: R,
+    mut f: R,
     r: &mut Item,
     s: &mut Review,
     depth: u8,
@@ -199,13 +244,26 @@ fn walk<R: Read + Seek>(
         r.fail("Вложенность JAR больше трёх уровней");
         return;
     }
-    let mut z = match zip::ZipArchive::new(f) {
+    let mut z = match zip::ZipArchive::new(&mut f) {
         Ok(z) => z,
         Err(e) => {
+            {
+                // zip may report only the generic EOCD error after rejecting the directory.
+                if let Some(data) = compatible_zip(&mut f) {
+                    r.add(
+                        1,
+                        "Нестандартные временные метки ZIP · прочитано в памяти",
+                        None,
+                    );
+                    walk(Cursor::new(data), r, s, depth, stop, prefix);
+                    return;
+                }
+            }
             r.fail(format!("Не удалось открыть JAR/ZIP: {e}"));
             return;
         }
     };
+    let mut fingerprint = crate::detection::Jar::default();
     for i in 0..z.len() {
         if cancelled(stop) {
             return;
@@ -233,6 +291,11 @@ fn walk<R: Read + Seek>(
             "{prefix}{}",
             file.name().chars().take(210).collect::<String>()
         );
+        if depth == 0 {
+            s.target_esp |= name.contains("/targetesp/");
+            s.combat_fx |= name.contains("/sounds/attack/");
+            s.jump_fx |= name.contains("/jumpcircle/");
+        }
         collect(name.as_bytes(), s, &source);
         let cap = s.remaining.min(64 * 1024 * 1024);
         if file.size() > cap {
@@ -250,6 +313,7 @@ fn walk<R: Read + Seek>(
             r.fail("Превышен размер записи JAR");
             continue;
         }
+        fingerprint.feed(&name, &b);
         if name.ends_with(".jar") || name.ends_with(".zip") || b.starts_with(b"PK\x03\x04") {
             s.nested += 1;
             walk(
@@ -265,6 +329,21 @@ fn walk<R: Read + Seek>(
         collect(&b, s, &source);
         if name.ends_with(".class") {
             r.classes += 1;
+            if depth == 0 {
+                s.top_classes += 1;
+                let id = name
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches(".class");
+                if id.len() >= 4
+                    && id
+                        .chars()
+                        .all(|c| matches!(c, 'i' | 'l' | '1' | 'o' | '0' | '_' | '$'))
+                {
+                    s.top_odd += 1
+                }
+            }
             if let Some((short, all, exec)) = class_info(&b) {
                 s.short_members += short;
                 s.members += all;
@@ -320,7 +399,7 @@ fn walk<R: Read + Seek>(
             || b.starts_with(b"\x7fELF")
         {
             r.add(
-                2,
+                1,
                 format!(
                     "Нативный код или скрипт • {}",
                     name.chars().take(150).collect::<String>()
@@ -329,6 +408,7 @@ fn walk<R: Read + Seek>(
             )
         }
     }
+    fingerprint.finish(r, prefix);
 }
 pub fn inspect<R: Read + Seek>(f: R, r: &mut Item, stop: &AtomicBool) {
     let mut s = Review {
@@ -344,6 +424,11 @@ pub fn inspect<R: Read + Seek>(f: R, r: &mut Item, stop: &AtomicBool) {
         malformed: 0,
         runtime_exec: false,
         nested: 0,
+        top_odd: 0,
+        top_classes: 0,
+        target_esp: false,
+        combat_fx: false,
+        jump_fx: false,
     };
     for m in MATCH.find_iter(r.path.clone().as_bytes()) {
         r.add(
@@ -352,7 +437,28 @@ pub fn inspect<R: Read + Seek>(f: R, r: &mut Item, stop: &AtomicBool) {
             None,
         )
     }
+    if r.hash == crate::detection::DOOMSDAY {
+        r.signal("file", 3, "Doomsday · точный SHA-512 образца", None);
+    }
     walk(f, r, &mut s, 0, stop, "");
+    if r.hash == crate::detection::DOOMSDAY {
+        r.description = "Doomsday".into()
+    }
+    if s.target_esp {
+        if (s.combat_fx || s.jump_fx) && s.top_odd >= 10 && s.top_odd * 2 >= s.top_classes {
+            r.signal(
+                "feature",
+                3,
+                format!(
+                    "TargetESP · эффекты боя и обфускация в {} из {} классов основного мода",
+                    s.top_odd, s.top_classes
+                ),
+                None,
+            );
+        } else {
+            r.signal("mention", 1, "Ресурсы TargetESP", None)
+        }
+    }
     if s.malformed > 0 {
         r.fail(format!(
             "Не разобрана структура классов: {}. Байт-поиск выполнен.",
@@ -361,7 +467,7 @@ pub fn inspect<R: Read + Seek>(f: R, r: &mut Item, stop: &AtomicBool) {
     }
     if s.members >= 80 && s.short_members * 100 >= s.members * 60 {
         r.add(
-            2,
+            1,
             format!(
                 "Возможна обфускация имён методов и полей • {} из {} имён короче трёх символов",
                 s.short_members, s.members
@@ -369,12 +475,60 @@ pub fn inspect<R: Read + Seek>(f: R, r: &mut Item, stop: &AtomicBool) {
             None,
         )
     }
-    for (sig, source) in &s.signals {
+    if r.hash == crate::detection::RX_STAFF {
         r.add(
-            if s.signals.len() > 1 { 3 } else { 2 },
-            format!("Сигнатура «{}» • {source}", SIGS[*sig]),
+            1,
+            "RxStaff 2.14.0 · известный SHA-512. Xray в StaffPreview относится к интерфейсу.",
             None,
-        )
+        );
+    } else {
+        let mut strong = BTreeSet::new();
+        for (sig, source) in &s.signals {
+            let p = source.to_ascii_lowercase();
+            let executable = p.ends_with(".class")
+                && ![
+                    "staffpreview",
+                    "/lang/",
+                    "anticheat",
+                    "/translation",
+                    "wordmatcher",
+                    "/moderation",
+                    "/commands/ban",
+                ]
+                .iter()
+                .any(|k| p.contains(k));
+            if executable
+                && (crate::detection::brand(sig)
+                    || p.contains(sig)
+                    || matches!(
+                        sig.as_str(),
+                        "killaura"
+                            | "triggerbot"
+                            | "aimbot"
+                            | "crystalaura"
+                            | "antiknockback"
+                            | "scaffoldhack"
+                            | "speedhack"
+                    ))
+            {
+                strong.insert(sig);
+            }
+        }
+        for (sig, source) in &s.signals {
+            if strong.contains(sig)
+                && (strong.len() >= 2
+                    || crate::detection::brand(sig) && source.to_ascii_lowercase().contains(sig))
+            {
+                r.signal(
+                    "feature",
+                    if strong.len() >= 2 { 3 } else { 2 },
+                    format!("Код мода · {sig} · {source}"),
+                    None,
+                );
+            } else {
+                r.signal("mention", 1, format!("Строка «{sig}» · {source}"), None)
+            }
+        }
     }
     if s.nested > 0 {
         r.add(1, format!("Вложенных архивов: {}", s.nested), None)
@@ -390,7 +544,7 @@ pub fn inspect<R: Read + Seek>(f: R, r: &mut Item, stop: &AtomicBool) {
         r.add(1, "Классы Java не найдены", None)
     }
     if (r.classes >= 20 && s.short * 100 >= r.classes * 55) || s.odd >= 5 {
-        r.add(2,format!("Возможна обфускация • коротких имён {}, однотипных {}, классов {}. Так делают и библиотеки.",s.short,s.odd,r.classes),None)
+        r.add(1,format!("Возможна обфускация • коротких имён {}, однотипных {}, классов {}. Так делают и библиотеки.",s.short,s.odd,r.classes),None)
     }
     let has = |i: usize| s.api.contains(&i);
     for i in 18..CALLS.len() {
@@ -405,7 +559,7 @@ pub fn inspect<R: Read + Seek>(f: R, r: &mut Item, stop: &AtomicBool) {
     let process = has(0) || s.runtime_exec;
     let network = has(3) || has(4) || has(5);
     if process {
-        r.add(2, "Есть ссылки на запуск внешних процессов", None)
+        r.add(1, "Есть ссылки на запуск внешних процессов", None)
     }
     if has(8) && has(6) {
         r.add(
@@ -475,7 +629,7 @@ pub fn lookup(rep: &mut Report, stop: &AtomicBool) {
         return;
     }
     let client = reqwest::blocking::Client::builder()
-        .user_agent("WhatFuckCheck/1.0 (github.com/ReflexerFTP/WhatFuckCheck)")
+        .user_agent("WhatFuckCheck/1.1 (github.com/ReflexerFTP/WhatFuckCheck)")
         .timeout(Duration::from_secs(14))
         .redirect(reqwest::redirect::Policy::none())
         .build();

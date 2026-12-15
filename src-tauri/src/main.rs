@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod archive;
+mod detection;
 mod discovery;
 mod engine;
 mod logs;
@@ -97,6 +98,8 @@ async fn check(
     state: tauri::State<'_, Arc<State>>,
     root: String,
     online: bool,
+    external: bool,
+    history: bool,
     on_event: Channel<(usize, usize, String)>,
 ) -> Result<serde_json::Value, String> {
     let st = state.inner().clone();
@@ -114,13 +117,26 @@ async fn check(
         if !p.is_dir() || discovery::linked(&p) {
             return Err("Папка недоступна или является ссылкой".into());
         }
+        if discovery::server(&p) {
+            return Err("Папка сервера. Выберите клиент Minecraft.".into());
+        }
         let mut last = Instant::now();
-        let r = engine::scan(&p, &storage, online, &st.scan_stop, |i, n, file| {
+        let mut r = engine::scan(&p, &storage, online, &st.scan_stop, |i, n, file| {
             if i == 0 || i == n || last.elapsed().as_millis() > 85 {
                 let _ = on_event.send((i, n, file.into()));
                 last = Instant::now();
             }
         });
+        engine::enrich(
+            &mut r,
+            &storage,
+            external,
+            history,
+            &st.scan_stop,
+            |i, n, file| {
+                let _ = on_event.send((i, n, file.to_owned()));
+            },
+        );
         let json = serde_json::to_value(&r).map_err(|e| e.to_string())?;
         if !r.stopped {
             *st.last.lock().unwrap() = Some(r)
@@ -144,8 +160,9 @@ async fn save_snapshot(
     tauri::async_runtime::spawn_blocking(move || {
         let lock = st.last.lock().unwrap();
         let r = lock.as_ref().ok_or("Нет отчёта")?;
-        if r.items.is_empty()
-            || r.items.iter().any(|i| i.partial)
+        if r.standalone
+            || r.items.is_empty()
+            || r.items.iter().any(|i| i.kind != "external" && i.partial)
             || r.warnings.iter().any(|w| w.starts_with("Не прочитано"))
         {
             return Err("Для снимка нужно завершить чтение всех файлов".into());
@@ -190,6 +207,45 @@ async fn export_report(state: tauri::State<'_, Arc<State>>) -> Result<bool, Stri
     .await
     .map_err(|e| e.to_string())?
 }
+#[tauri::command]
+async fn check_jar(
+    state: tauri::State<'_, Arc<State>>,
+) -> Result<Option<serde_json::Value>, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _g = start(&st.scanning, &st.scan_stop)?;
+        let Some(files) = rfd::FileDialog::new()
+            .set_title("Выберите JAR")
+            .add_filter("JAR / ZIP", &["jar", "zip", "disabled"])
+            .pick_files()
+        else {
+            return Ok(None);
+        };
+        let mut r = engine::Report {
+            standalone: true,
+            root: "Выбранные архивы".into(),
+            date: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+            ..Default::default()
+        };
+        for p in files {
+            if discovery::linked(&p) {
+                return Err("Ссылка пропущена".into());
+            }
+            r.items.push(engine::inspect_external(&p, &st.scan_stop));
+            if engine::cancelled(&st.scan_stop) {
+                return Ok(None);
+            }
+        }
+        let value = serde_json::to_value(&r).map_err(|e| e.to_string())?;
+        *st.last.lock().unwrap() = Some(r);
+        Ok(Some(value))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 fn main() {
     tauri::Builder::default()
         .manage(Arc::new(State::default()))
@@ -198,6 +254,7 @@ fn main() {
             cancel,
             select_folder,
             check,
+            check_jar,
             save_snapshot,
             export_report
         ])

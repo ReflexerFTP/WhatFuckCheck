@@ -31,6 +31,8 @@ fn zip(entries: Vec<(&str, &[u8])>) -> Vec<u8> {
 fn archive_and_crash() {
     let d = fixture();
     let p = d.path();
+    fs::create_dir(p.join("resourcepacks")).unwrap();
+    fs::create_dir(p.join("saves")).unwrap();
     assert!(discovery::looks_like(p));
     let mut gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
     gz.write_all(b"[20:00:00] INFO\n[18:01:00] logs cleared\n")
@@ -222,4 +224,209 @@ fn modrinth() {
         r.warnings
     );
     assert!(r.items[1].origin.starts_with("Нет точного"));
+}
+#[test]
+fn server_filter() {
+    let t = fixture();
+    let p = t.path();
+    assert!(!discovery::looks_like(p));
+    fs::write(p.join("options.txt"), "").unwrap();
+    assert!(discovery::looks_like(p));
+    for name in [
+        "server.properties",
+        "eula.txt",
+        "paper.yml",
+        "bukkit.yml",
+        "server.jar",
+    ] {
+        fs::write(p.join(name), "").unwrap();
+        assert!(!discovery::looks_like(p));
+        fs::remove_file(p.join(name)).unwrap();
+    }
+    let empty = p.join(".minecraft");
+    fs::create_dir_all(empty.join("javaDownloads")).unwrap();
+    assert!(!discovery::looks_like(&empty));
+}
+#[test]
+fn distinguish_chat_agent_and_runtime() {
+    let t = fixture();
+    let p = t.path();
+    fs::write(p.join("logs/chat.log"),"[System] [CHAT] Doomsday loaded, X-ray, Xray\n[CHAT] Nursultan injected successfully\n\"Attach Listener\" daemon prio=5\n").unwrap();
+    fs::write(p.join("launcher_log.txt"),"WARNING: A Java agent has been loaded dynamically\n[main/INFO]: Dooms\u{200b}day initialized\n[main/INFO]: - meteor-client 0.6.1\n[main/INFO]: TriggerBot enabled\n").unwrap();
+    fs::write(p.join("logs/error.log"), "Failed to load Doomsday\n").unwrap();
+    let r = run(&t);
+    let get = |name: &str| r.items.iter().find(|f| f.path.ends_with(name)).unwrap();
+    assert_eq!(get("chat.log").level, 1);
+    assert_eq!(
+        get("chat.log")
+            .hits
+            .iter()
+            .filter(|h| h.category == "chat")
+            .count(),
+        3
+    );
+    assert_eq!(get("error.log").level, 1);
+    let item = get("launcher_log.txt");
+    assert_eq!(item.level, 3);
+    assert_eq!(
+        item.hits.iter().filter(|h| h.category == "runtime").count(),
+        2
+    );
+    assert!(item
+        .hits
+        .iter()
+        .any(|h| h.category == "agent" && h.line == Some(1)));
+    assert!(item
+        .hits
+        .iter()
+        .any(|h| h.category == "feature" && h.line == Some(4)));
+}
+#[test]
+fn history_retains_events_not_chat() {
+    let t = fixture();
+    let p = t.path();
+    let path = p.join("logs/old.log");
+    fs::write(&path, "[CHAT] TriggerBot enabled\nDoomsday unloaded\n").unwrap();
+    let mut r = run(&t);
+    engine::enrich(
+        &mut r,
+        p,
+        false,
+        true,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    assert!(r.history.is_empty());
+    fs::remove_file(&path).unwrap();
+    let mut next = run(&t);
+    engine::enrich(
+        &mut next,
+        p,
+        false,
+        true,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    assert_eq!(next.history.len(), 1);
+    assert!(next.items.is_empty());
+}
+#[test]
+fn staff_strings_and_aliases() {
+    let t = fixture();
+    let data = zip(vec![
+        ("assets/en.json", b"X-ray Xray"),
+        ("fabric.mod.json", br#"{"id":"rxgui","version":"1"}"#),
+    ]);
+    fs::write(t.path().join("mods/example.jar"), data).unwrap();
+    let r = run(&t);
+    assert_eq!(r.items[0].level, 1);
+    assert_eq!(
+        r.items[0]
+            .hits
+            .iter()
+            .filter(|h| h.category == "mention")
+            .count(),
+        1
+    );
+}
+#[test]
+#[ignore = "optional local samples from environment variables"]
+fn local_samples() {
+    if std::env::var_os("WFC_SAMPLE").is_none() {
+        eprintln!("Local samples not configured");
+        return;
+    }
+    let stop = AtomicBool::new(false);
+    let dd = PathBuf::from(std::env::var("WFC_SAMPLE").unwrap());
+    let rx = PathBuf::from(std::env::var("WFC_STAFF").unwrap());
+    let a = engine::inspect_external(&dd, &stop);
+    for h in &a.hits {
+        println!("DD {}: {}", h.level, h.message)
+    }
+    assert_eq!(a.level, 3);
+
+    assert!(a
+        .hits
+        .iter()
+        .any(|h| h.category == "file" && h.message.contains("SHA-512")));
+    let b = engine::inspect_external(&rx, &stop);
+    for h in &b.hits {
+        println!("RxStaff level {}: {}", h.level, h.message)
+    }
+    assert_eq!(b.hash, detection::RX_STAFF);
+    assert!(b.level <= 1);
+    let t = fixture();
+    let mut copy = fs::read(&dd).unwrap();
+    copy.extend(b"extra");
+    fs::write(t.path().join("mods/other.jar"), copy).unwrap();
+    let rep = run(&t);
+
+    if let Ok(game) = std::env::var("WFC_GAME") {
+        let mut r = scan(
+            std::path::Path::new(&game),
+            t.path(),
+            false,
+            &stop,
+            |_, _, _| {},
+        );
+        engine::enrich(&mut r, t.path(), true, false, &stop, |_, _, _| {});
+        for i in &r.items {
+            if i.level >= 2 && (i.kind == "mods" || i.kind == "logs" || i.kind == "config") {
+                println!(
+                    "{} : {:?}",
+                    i.path,
+                    i.hits
+                        .iter()
+                        .filter(|h| h.level >= 2)
+                        .map(|h| &h.message)
+                        .take(4)
+                        .collect::<Vec<_>>()
+                )
+            }
+        }
+        assert!(r
+            .items
+            .iter()
+            .any(|i| i.kind == "external" && i.hits.iter().any(|h| h.category == "file")));
+        for kind in ["mods", "logs", "config", "crash", "external"] {
+            let s: Vec<_> = r.items.iter().filter(|i| i.kind == kind).collect();
+            println!(
+                "{kind} n={} review={} partial={} cases={:?}",
+                s.len(),
+                s.iter().filter(|i| i.level >= 2).count(),
+                s.iter().filter(|i| i.partial).count(),
+                ["chat", "agent", "runtime", "feature", "file"].map(|cat| s
+                    .iter()
+                    .filter(|i| i.hits.iter().any(|h| h.category == cat))
+                    .count())
+            )
+        }
+    }
+    assert!(!a.partial);
+    assert!(a.classes >= 12);
+    assert!(rep.items[0]
+        .hits
+        .iter()
+        .any(|h| h.category == "file" && h.message.contains("SHA-256")));
+}
+#[test]
+fn config_comments_and_binary_cache() {
+    let d = fixture();
+    let p = d.path();
+    fs::write(
+        p.join("config/voice.properties"),
+        "# freecam enabled\nfreecam_mode=CAMERA\n# killaura=true\n",
+    )
+    .unwrap();
+    fs::write(p.join("mods/cache.bin"), [0, 0, 1, 2, 3, 0, 0]).unwrap();
+    fs::write(p.join("logs/repeated.log"),"[12:00:00] repeat\n[11:00:00] repeat\n[11:00:01] Doomsday initialized\n[11:00:02] Doomsday initialized\n").unwrap();
+    let r = run(&d);
+    assert!(r
+        .items
+        .iter()
+        .filter(|i| i.kind != "logs")
+        .all(|i| i.level <= 1));
+    let l = r.items.iter().find(|i| i.kind == "logs").unwrap();
+    assert!(l.hits.iter().any(|h| h.line == Some(2)));
+    assert!(l.hits.iter().any(|h| h.positions == [3, 4]));
 }

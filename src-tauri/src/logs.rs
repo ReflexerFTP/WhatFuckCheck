@@ -66,6 +66,26 @@ pub const SIGS: &[&str] = &[
     "ravenclient",
     "wurstminecraft",
     "meteor_client",
+    "doomsday",
+    "nursultan",
+    "rusherhack",
+    "wexside",
+    "slinkyclient",
+    "expensiveclient",
+    "novoline",
+    "celestialclient",
+    "wurstplus",
+    "prestigeclient",
+    "zamorozka",
+    "sigma5",
+    "moonlightclient",
+    "net.ccbluex.liquidbounce",
+    "net.wurstclient",
+    "meteordevelopment.meteorclient",
+    "kill aura",
+    "trigger bot",
+    "aim assist",
+    "dooms day",
 ];
 pub static MATCH: LazyLock<AhoCorasick> = LazyLock::new(|| {
     aho_corasick::AhoCorasickBuilder::new()
@@ -152,10 +172,11 @@ pub fn scan(
     entry: &str,
 ) -> io::Result<()> {
     const LIMIT: u64 = 512 * 1024 * 1024;
-    const CHUNK: u64 = 1024 * 1024;
+    const CHUNK: u64 = 64 * 1024 * 1024;
     let mut reader = BufReader::with_capacity(65536, input);
     let mut bytes = Vec::new();
     let mut prev = None;
+    let mut cached = Vec::<u8>::new();
     let mut endings = 0;
     let mut total = 0;
     let mut fragments = false;
@@ -187,7 +208,7 @@ pub fn scan(
         let long = n as u64 == CHUNK && !last_nl;
         if long && !fragments {
             item.fail(
-                "Строка от 1 МиБ • проверена фрагментами, совпадение на стыке может быть пропущено",
+                "Строка от 64 МиБ • проверена фрагментами, совпадение на стыке может быть пропущено",
             )
         }
         if (log || crash)
@@ -205,6 +226,42 @@ pub fn scan(
         if last_nl {
             endings |= if bytes.ends_with(b"\r\n") { 2 } else { 1 }
         }
+        // Compare payloads byte for byte, only caching a clean, non-blank message.
+        // Timestamps and line hashes are always checked independently.
+        let simple = log
+            && bytes.len() > 12
+            && bytes[0] == b'['
+            && bytes[3] == b':'
+            && bytes[6] == b':'
+            && bytes[9] == b']'
+            && [1, 2, 4, 5, 7, 8]
+                .into_iter()
+                .all(|i| bytes[i].is_ascii_digit());
+        if simple {
+            let two = |i: usize| ((bytes[i] - b'0') * 10 + (bytes[i + 1] - b'0')) as i32;
+            let (h, m, s) = (two(1), two(4), two(7));
+            if h > 23 || m > 59 || s > 59 {
+                item.add(2, "Некорректное время записи", line)
+            } else {
+                let now = h * 3600 + m * 60 + s;
+                if let Some(old) = prev {
+                    if now + 5 < old && !(old >= 82800 && now < 3600) {
+                        item.add(
+                            1,
+                            "Время пошло назад • проверьте смену сеанса и системных часов",
+                            line,
+                        )
+                    }
+                }
+                prev = Some(now)
+            }
+            if cached.as_slice() == &bytes[10..] {
+                count += 1;
+                blanks = 0;
+                continue;
+            }
+        }
+        let prior = item.hit_count;
         let text = String::from_utf8_lossy(&bytes);
         if matches!(text, std::borrow::Cow::Owned(_)) {
             item.add(1, "Байты вне UTF-8 • возможна другая кодировка", line)
@@ -220,9 +277,14 @@ pub fn scan(
             '\u{200b}', '\u{200c}', '\u{200d}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
             '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
         ]) {
-            item.add(2, "Скрытые символы или смена направления текста", line)
+            item.add(
+                if log || crash { 2 } else { 1 },
+                "Скрытые символы или смена направления текста",
+                line,
+            )
         }
-        if (log || crash) && CLEARED.is_match(&text) {
+        let chat = (log || crash) && crate::detection::log_line(item, &text, line);
+        if (log || crash) && !chat && CLEARED.is_match(&text) {
             item.add(
                 2,
                 "Упоминание очистки или маркер удаления текста. Проверьте контекст.",
@@ -238,50 +300,60 @@ pub fn scan(
             } else {
                 blanks = 0
             }
-            if let Some(t) = TS.captures(&text) {
-                let num = |i: usize| t[i].parse::<i32>().unwrap_or_default();
-                let (h, m, s) = (num(1), num(2), num(3));
-                if h > 23 || m > 59 || s > 59 {
-                    item.add(2, "Некорректное время записи", line)
-                } else {
-                    let now = h * 3600 + m * 60 + s;
-                    if let Some(old) = prev {
-                        if now + 5 < old && !(old >= 82800 && now < 3600) {
-                            item.add(
-                                1,
-                                "Время пошло назад • проверьте смену сеанса и системных часов",
-                                line,
-                            )
+            if !simple {
+                if let Some(t) = TS.captures(&text) {
+                    let num = |i: usize| t[i].parse::<i32>().unwrap_or_default();
+                    let (h, m, s) = (num(1), num(2), num(3));
+                    if h > 23 || m > 59 || s > 59 {
+                        item.add(2, "Некорректное время записи", line)
+                    } else {
+                        let now = h * 3600 + m * 60 + s;
+                        if let Some(old) = prev {
+                            if now + 5 < old && !(old >= 82800 && now < 3600) {
+                                item.add(
+                                    1,
+                                    "Время пошло назад • проверьте смену сеанса и системных часов",
+                                    line,
+                                )
+                            }
                         }
+                        prev = Some(now)
                     }
-                    prev = Some(now)
                 }
             }
         }
-        for m in MATCH.find_iter(&bytes) {
-            let sig = SIGS[m.pattern().as_usize()];
-            if item.kind == "config" {
-                let tail = &bytes[m.end()..bytes.len().min(m.end() + 48)];
-                let s = String::from_utf8_lossy(tail).to_ascii_lowercase();
-                let s = s.trim_start_matches(['"', '\'', ' ', '\t']);
-                if let Some(value) = s.strip_prefix([':', '=']) {
-                    let val = value
-                        .trim_start()
-                        .split(|c: char| !c.is_ascii_alphanumeric())
-                        .next()
-                        .unwrap_or_default();
-                    if matches!(val, "true" | "on" | "false" | "off") {
-                        let active = matches!(val, "true" | "on");
-                        item.add(if active{2}else{1},format!("Параметр «{sig}» • значение {val}. Конфиг не подтверждает запуск мода."),line);
+        if chat {
+            count += 1;
+            continue;
+        }
+        if !(log || crash) {
+            for m in MATCH.find_iter(&bytes) {
+                let sig = SIGS[m.pattern().as_usize()];
+                if item.kind == "config" {
+                    if text.trim_start().starts_with(['#', ';'])
+                        || text.trim_start().starts_with("//")
+                    {
+                        item.signal("mention", 1, format!("Комментарий · {sig}"), line);
                         continue;
                     }
+                    let tail = &bytes[m.end()..bytes.len().min(m.end() + 48)];
+                    let s = String::from_utf8_lossy(tail).to_ascii_lowercase();
+                    let s = s.trim_start_matches(['"', '\'', ' ', '\t']);
+                    if let Some(value) = s.strip_prefix([':', '=']) {
+                        let val = value
+                            .trim_start()
+                            .split(|c: char| !c.is_ascii_alphanumeric())
+                            .next()
+                            .unwrap_or_default();
+                        if matches!(val, "true" | "on" | "false" | "off") {
+                            let active = matches!(val, "true" | "on");
+                            item.signal(if active{"feature"}else{"mention"},if active{2}else{1},format!("Параметр «{sig}» · значение {val}. Конфиг не подтверждает запуск."),line);
+                            continue;
+                        }
+                    }
                 }
+                item.signal("mention", 1, format!("Упоминание · {sig}"), line);
             }
-            item.add(
-                if log || crash { 1 } else { 2 },
-                format!("Упоминание «{sig}» • проверьте контекст и состояние функции"),
-                line,
-            );
         }
         if crash
             || log
@@ -311,6 +383,10 @@ pub fn scan(
             } else if lower.contains("/error]") || lower.contains("/fatal]") {
                 item.add(1, "Ошибки или критические события в журнале", line)
             }
+        }
+        if simple && prior == item.hit_count && bytes.len() < 8192 {
+            cached.clear();
+            cached.extend_from_slice(&bytes[10..]);
         }
         count += 1;
     }

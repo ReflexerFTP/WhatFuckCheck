@@ -13,7 +13,9 @@ use walkdir::WalkDir;
 
 #[derive(Serialize, Clone)]
 pub struct Hit {
-    level: u8,
+    pub level: u8,
+    pub category: String,
+    pub positions: Vec<u64>,
     pub message: String,
     pub line: Option<u64>,
     count: u64,
@@ -33,18 +35,40 @@ pub struct Item {
     pub partial: bool,
     #[serde(skip)]
     pub marks: Vec<u64>,
+    #[serde(skip)]
+    pub hit_count: u64,
 }
 impl Item {
     pub fn add(&mut self, level: u8, text: impl Into<String>, line: Option<u64>) {
+        self.signal("other", level, text, line)
+    }
+    pub fn signal(
+        &mut self,
+        category: &str,
+        level: u8,
+        text: impl Into<String>,
+        line: Option<u64>,
+    ) {
+        self.hit_count += 1;
         let message = text.into();
         self.level = self.level.max(level);
         if let Some(h) = self.hits.iter_mut().find(|h| h.message == message) {
             h.count += 1;
+            if h.positions.len() < 50 {
+                if let Some(n) = line {
+                    h.positions.push(n)
+                }
+            }
             return;
         }
-        if self.hits.len() < 100 || level >= 2 && self.hits.len() < 125 {
+        if self.hits.len() < 100
+            || level >= 2 && self.hits.len() < 125
+            || matches!(category, "runtime" | "file" | "agent" | "feature") && self.hits.len() < 240
+        {
             self.hits.push(Hit {
                 level,
+                category: category.into(),
+                positions: line.into_iter().collect(),
                 message,
                 line,
                 count: 1,
@@ -56,6 +80,8 @@ impl Item {
         {
             self.hits.push(Hit {
                 level: 1,
+                category: "other".into(),
+                positions: vec![],
                 message: "Список находок ограничен".into(),
                 line: None,
                 count: 1,
@@ -81,6 +107,9 @@ pub struct Snapshot {
 }
 #[derive(Default, Serialize)]
 pub struct Report {
+    pub history: Vec<Past>,
+    pub external_count: u64,
+    pub standalone: bool,
     pub root: String,
     pub date: u64,
     pub items: Vec<Item>,
@@ -166,7 +195,7 @@ fn checksum(f: File, stop: &AtomicBool) -> io::Result<String> {
     }
     Ok(format!("{:x}", h.finalize()))
 }
-fn inspect(p: &Path, r: &mut Item, stop: &AtomicBool, budget: &mut usize) -> io::Result<()> {
+pub fn inspect(p: &Path, r: &mut Item, stop: &AtomicBool, budget: &mut usize) -> io::Result<()> {
     let before = p.metadata()?;
     r.size = before.len();
     r.hash = checksum(File::open(p)?, stop)?;
@@ -185,14 +214,54 @@ fn inspect(p: &Path, r: &mut Item, stop: &AtomicBool, budget: &mut usize) -> io:
             }
             archive::inspect(f, r, stop);
         } else {
-            if magic.starts_with(b"MZ") || magic.starts_with(b"\x7fELF") {
-                r.add(2, "Исполняемый файл среди модов", None)
+            let executable = magic.starts_with(b"MZ") || magic.starts_with(b"\x7fELF");
+            let binary = executable
+                || magic.contains(&0)
+                || std::str::from_utf8(magic).is_err()
+                || low.contains("/mcef-cache/")
+                || low.contains("/mcef-libraries/")
+                || [
+                    ".pak", ".mca", ".dat", ".bin", ".png", ".jpg", ".dll", ".so", ".ogg", ".ttf",
+                ]
+                .iter()
+                .any(|e| low.ends_with(e));
+            if executable {
+                r.add(
+                    if low.contains("/mcef-libraries/") || low.ends_with(".dll") {
+                        1
+                    } else {
+                        2
+                    },
+                    "Нативный файл среди модов",
+                    None,
+                )
             }
-            r.description = "Отдельный файл вне JAR".into();
-            if r.size <= 8 * 1024 * 1024 {
-                logs::scan(f, r, stop, budget, "")?
+            if binary {
+                r.description = "Двоичные данные · SHA-512".into();
+                if executable || low.ends_with(".class") {
+                    let mut keys = std::collections::BTreeSet::new();
+                    for sig in logs::MATCH.stream_find_iter(f) {
+                        if cancelled(stop) {
+                            break;
+                        }
+                        let sig =
+                            crate::detection::canonical(logs::SIGS[sig?.pattern().as_usize()]);
+                        keys.insert(sig);
+                    }
+                    for key in &keys {
+                        if crate::detection::brand(key) || keys.len() >= 3 {
+                            r.signal(
+                                "feature",
+                                2,
+                                format!("Строка в двоичном файле · {key}"),
+                                None,
+                            )
+                        }
+                    }
+                }
             } else {
-                r.fail("Файл вне JAR больше 8 МиБ • вычислен только SHA-512")
+                r.description = "Файл вне JAR".into();
+                logs::scan(f, r, stop, budget, "")?
             }
         }
     } else if zip || low.ends_with(".zip") {
@@ -342,6 +411,15 @@ pub fn scan(
                 || n.starts_with("crash-") && n.ends_with(".txt")
             {
                 files.push((e.path(), "crash"))
+            } else if n.ends_with(".log")
+                || n.ends_with(".log.gz")
+                || n.starts_with("launcher_log") && n.ends_with(".txt")
+            {
+                files.push((e.path(), "logs"))
+            } else if (n.ends_with(".jar") || n.ends_with(".jar.disabled"))
+                && !matches!(n.as_str(), "server.jar" | "minecraft_server.jar")
+            {
+                files.push((e.path(), "mods"))
             } else if n.starts_with("options") && n.ends_with(".txt") {
                 files.push((e.path(), "config"))
             }
@@ -428,4 +506,146 @@ pub fn scan(
     rep.stopped = cancelled(stop);
     rep.items.sort_by_key(|r| std::cmp::Reverse(r.level));
     rep
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct Past {
+    date: u64,
+    path: String,
+    message: String,
+    line: Option<u64>,
+    category: String,
+}
+
+pub fn enrich(
+    r: &mut Report,
+    storage: &Path,
+    external: bool,
+    history: bool,
+    stop: &AtomicBool,
+    mut progress: impl FnMut(usize, usize, &str),
+) {
+    if r.stopped {
+        return;
+    }
+    if external {
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            let dir = PathBuf::from(home).join("Downloads");
+            if dir.is_dir() && !linked(&dir) {
+                if let Ok(files) = fs::read_dir(&dir) {
+                    let list = files
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| {
+                            p.extension().is_some_and(|x| x.eq_ignore_ascii_case("jar"))
+                                && !linked(p)
+                                && p.is_file()
+                        })
+                        .collect::<Vec<_>>();
+                    for (i, p) in list.iter().enumerate() {
+                        if cancelled(stop) {
+                            r.stopped = true;
+                            return;
+                        }
+                        progress(i, list.len(), "JAR в Загрузках");
+                        let mut item = inspect_external(p, stop);
+                        item.path = format!(
+                            "Downloads/{}",
+                            p.file_name().unwrap_or_default().to_string_lossy()
+                        );
+                        r.external_count += 1;
+                        if item.hits.iter().any(|h| {
+                            h.category == "file"
+                                || h.category == "feature" && h.level >= 2
+                                || h.category == "agent" && h.level >= 2
+                        }) || item.partial
+                        {
+                            r.items.push(item)
+                        }
+                    }
+                } else {
+                    r.warnings.push("Загрузки недоступны".into())
+                }
+            } else {
+                r.warnings
+                    .push("Стандартная папка Downloads недоступна".into())
+            }
+        }
+    }
+    if cancelled(stop) {
+        r.stopped = true;
+        return;
+    }
+    r.items.sort_by_key(|i| {
+        std::cmp::Reverse((
+            i.hits
+                .iter()
+                .any(|h| matches!(h.category.as_str(), "file" | "runtime")),
+            i.level,
+        ))
+    });
+    if history {
+        if let Err(e) = remember(r, storage, &r.root.clone(), false) {
+            r.warnings.push(format!("История сборки: {e}"))
+        }
+        if external {
+            if let Err(e) = remember(r, storage, "::external", true) {
+                r.warnings.push(format!("История загрузок: {e}"))
+            }
+        }
+    }
+}
+pub fn inspect_external(p: &Path, stop: &AtomicBool) -> Item {
+    let mut item = Item {
+        path: p.to_string_lossy().to_string(),
+        kind: "mods".into(),
+        ..Default::default()
+    };
+    if let Err(e) = inspect(p, &mut item, stop, &mut 0) {
+        item.fail(format!("Не прочитано: {e}"))
+    }
+    item.kind = "external".into();
+    item.origin.clear();
+    item
+}
+fn remember(report: &mut Report, storage: &Path, key: &str, ext: bool) -> io::Result<()> {
+    let path = snapshot_path(storage, key).with_extension("history");
+    let mut old: Vec<Past> = match File::open(&path) {
+        Ok(f) => serde_json::from_reader(f.take(4 * 1024 * 1024))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
+        Err(e) => return Err(e),
+    };
+    let mut fresh = vec![];
+    for i in &report.items {
+        if (i.kind == "external") != ext {
+            continue;
+        }
+        for h in &i.hits {
+            if matches!(h.category.as_str(), "file" | "runtime")
+                || h.category == "feature" && h.level == 3
+            {
+                fresh.push(Past {
+                    date: report.date,
+                    path: i.path.clone(),
+                    category: h.category.clone(),
+                    line: h.line,
+                    message: h.message.clone(),
+                });
+            }
+        }
+    }
+    old.retain(|p| {
+        !fresh
+            .iter()
+            .any(|x| x.path == p.path && x.message == p.message)
+    });
+    report.history.extend(old.iter().cloned());
+    if fresh.is_empty() {
+        return Ok(());
+    }
+    fresh.extend(old);
+    fresh.truncate(250);
+    fs::create_dir_all(storage)?;
+    let tmp = path.with_extension("history.tmp");
+    fs::write(&tmp, serde_json::to_vec(&fresh)?)?;
+    fs::rename(tmp, path)
 }

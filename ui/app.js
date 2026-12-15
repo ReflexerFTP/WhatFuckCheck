@@ -2,68 +2,45 @@
 const $=id=>document.getElementById(id);
 const {invoke,Channel}=window.__TAURI__.core;
 const icons={
- scan:'M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4M3 15v4a2 2 0 0 0 2 2h4m6 0h4a2 2 0 0 0 2-2v-4M2 12h20',
- doc:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6',
- gear:'M9 4l1-2h4l1 2 2 1 2-.3 2 3.5-1.6 1.6v4.4l1.6 1.6-2 3.5-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2-3.5 1.6-1.6V9.8L3 8.2l2-3.5 2 .3z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
- folderPlus:'M3 19V5h7l2 3h9v11z M12 11v5m-2.5-2.5h5',
- folder:'M2 18V5h8l2 3h10v11H2z',
- play:'M7 4.5a1 1 0 0 1 1.5-.85l12 7.5a1 1 0 0 1 0 1.7l-12 7.5A1 1 0 0 1 7 19.5z',
- stop:'M5 5h14v14H5z',
- search:'M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 0 1 15 0M16 16l5 5',
- cube:'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5',
- crash:'M11 4a1.2 1.2 0 0 1 2 0l9 15a1 1 0 0 1-1 1.5H3A1 1 0 0 1 2 19zM12 9v5m0 3v.2',
- config:'M4 5h4m4 0h8M4 12h10m4 0h2M4 19h2m4 0h10M8 3h4v4H8zM14 10h4v4h-4zM6 17h4v4H6z',
- shield:'M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6',
- close:'M6 6l12 12M6 18L18 6',
- cloud:'M6 18h12a4 4 0 0 0 .4-8 6.5 6.5 0 0 0-12.6-.6A4.4 4.4 0 0 0 6 18',
- next:'M5 12h14m-6-6 6 6-6 6',down:'M6 9l6 6 6-6',
- camera:'M3 7h5l2-3h4l2 3h5v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
- save:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+ scan:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6M2 12h20',
+ plus:'M12 4v16M4 12h16',file:'M5 3h10l4 4v14H5zM14 3v5h5m-10 4h6m-6 4h6',
+ folder:'M2 19V5h8l2 3h10v11z',back:'M19 12H5l6-6m-6 6 6 6',stop:'M5 5h14v14H5z',
+ down:'M6 9l6 6 6-6',snapshot:'M3 7h5l2-3h4l2 3h5v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+ save:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5'
 };
-const icon=(k,n=18)=>'<i><svg aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="'+(['play','stop'].includes(k)?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="'+icons[k]+'"/></svg></i>';
-document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=icon(e.dataset.i,e.closest('footer')?15:18));
+const icon=(k,n=16)=>'<i><svg aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+icons[k]+'"/></svg></i>';
+document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=icon(e.dataset.i));
 const esc=s=>String(s).replace(/[\u202a-\u202e\u2066-\u2069]/g,'�').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const num=n=>n.toLocaleString('ru-RU');
 const date=t=>new Date(t*1000).toLocaleString('ru-RU');
-const card=(i,title,note)=>'<div class="module"><span class="badge">'+icon(i,22)+'</span><div><strong>'+title+'</strong><small>'+note+'</small></div></div>';
-const modules={logs:['doc','Логи','Строки и архивы'],mods:['cube','Моды','Классы и сигнатуры'],config:['config','Конфиги','Настройки игры'],crash:['crash','Краш-логи','Причины сбоев']};
-$('modules').innerHTML=Object.values(modules).map(m=>card(...m)).join('');
-let paths=[],report=null,busy='',ran=false,page=0,timer,generation=0;
+const kinds={logs:'Логи',mods:'Моды',external:'Внешний JAR',config:'Конфиг',crash:'Сбой'};
+const settings=['deep','external','history','online'];
+let paths=[],report=null,busy='',ran=false,page=0,timer,generation=0,mode='all';
 function notify(s){$('toast').textContent=String(s);$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
-function tab(showReport){
- $('report').hidden=!showReport;$('home').hidden=showReport;
- $('reportTab').classList.toggle('selected',showReport);$('homeTab').classList.toggle('selected',!showReport);
+function tab(show){
+ $('report').hidden=!show;$('home').hidden=show;
+ $('reportTab').classList.toggle('selected',show);$('homeTab').classList.toggle('selected',!show);
  window.scrollTo(0,0);
 }
-$('homeTab').onclick=()=>tab(false);$('reportTab').onclick=()=>tab(true);
-$('prefs').onclick=$('network').onclick=()=>$('settings').showModal();
-document.querySelectorAll('.close').forEach(e=>e.onclick=()=>e.closest('dialog').close());
-function options(){
- const on=$('online').checked;
- $('network').innerHTML=icon('cloud',17)+'Modrinth · '+(on?'включён':'выключен');
- $('network').classList.toggle('on',on);
-}
-for(const id of ['deep','online']){
+$('homeTab').onclick=$('back').onclick=()=>tab(false);$('reportTab').onclick=()=>tab(true);
+for(const id of settings){
  const key='wfc.'+id;
  if(localStorage.getItem(key)!=null)$(id).checked=localStorage.getItem(key)==='true';
- $(id).onchange=()=>{localStorage.setItem(key,$(id).checked);options()};
+ $(id).onchange=()=>localStorage.setItem(key,$(id).checked);
 }
-options();
 function renderPaths(){
- $('count').textContent=paths.length;
- $('paths').innerHTML=paths.length?paths.map((path,i)=>'<div class="entry"><span class="badge">'+icon('folder',22)+'</span><div><strong>'+esc(path.split(/[\\/]/).pop()||path)+'</strong><small title="'+esc(path)+'">'+esc(path)+'</small></div><button data-path="'+i+'" '+(busy==='scan'?'disabled':'')+'>Проверить'+icon('next',16)+'</button></div>').join(''):
- '<div class="empty"><span class="badge">'+icon('search',23)+'</span><div><strong>'+(busy==='search'?'Ищем папки игры…':ran?'Папок пока нет':'Поиск ещё не запущен')+'</strong>'+(ran?'Если сборка не найдена, выберите её папку вручную.':'Нажмите «Старт», чтобы найти установленные сборки.')+'</div></div>';
+ $('count').textContent=paths.length||'';
+ $('paths').innerHTML=paths.length?paths.map((path,i)=>'<div class="entry">'+icon('folder',20)+'<div><strong>'+esc(path.split(/[\\/]/).pop()||path)+'</strong><small title="'+esc(path)+'">'+esc(path)+'</small></div><button data-path="'+i+'" '+(busy==='scan'?'disabled':'')+'>Проверить</button></div>').join(''):
+ '<div class="empty"><strong>'+(busy==='search'?'Поиск клиентов…':ran?'Клиенты не найдены':'Нет выбранных папок')+'</strong>'+(busy==='search'?'':ran?'Добавьте папку клиента вручную.':'Нажмите «Старт» или добавьте папку вручную.')+'</div>';
 }
-function setMode(mode){
- busy=mode;const search=busy==='search',scan=busy==='scan';
- document.querySelector('.hero').classList.toggle('active',!!busy);
- $('start').innerHTML=busy?icon('stop',15)+'Остановить':icon('play',16)+(ran?'Повторить':'Старт');
- $('title').textContent=scan?'Проверка файлов':search?'Ищем Minecraft':'Проверка Minecraft';
- $('state').textContent=scan?'Анализ сборки':search?'Поиск папок':'Готов к работе';
- $('lead').textContent=scan?'Составляем список файлов…':search?'Проверку сборки можно запустить, как только она появится в списке.':paths.length?'Выберите нужную сборку в списке ниже. Для каждой папки создаётся отдельный отчёт.':'Найдите сборки на компьютере и проверьте журналы игры, моды и настройки.';
- $('reportTab').disabled=!report||scan;
- for(let id of ['prefs','network','add'])$(id).disabled=!!busy;
- $('progress').hidden=!busy;$('progress').removeAttribute('value');
+function setMode(m){
+ busy=m;
+ $('start').innerHTML=busy?icon('stop')+'Стоп':icon('scan')+(ran?'Повторить':'Старт');
+ $('state').textContent=m==='search'?'Поиск клиентов':'Проверка';
+ $('lead').textContent=m==='search'?'':'Чтение файлов…';
+ $('reportTab').disabled=!report||!!m;
+ for(let id of [...settings,'jar','add'])$(id).disabled=!!m;
+ $('process').hidden=!m;$('progress').removeAttribute('value');
  renderPaths();
 }
 renderPaths();
@@ -81,58 +58,82 @@ $('start').onclick=async()=>{
  catch(e){notify(e)}finally{if(id===generation)setMode('')}
 };
 $('add').onclick=async()=>{
- try{let p=await invoke('select_folder');if(p){paths=[p,...paths.filter(x=>x!==p)];renderPaths();$('paths').scrollTop=0}}
+ try{let p=await invoke('select_folder');if(p){paths=[p,...paths.filter(x=>x!==p)];renderPaths()}}
  catch(e){notify(e)}
 };
-$('paths').onclick=async e=>{
- const button=e.target.closest('button');if(!button||busy==='scan')return;
- const root=paths[Number(button.dataset.path)];
- ++generation;
- if(busy==='search'){await invoke('cancel',{search:true}).catch(notify);$('searchInfo').textContent='Поиск остановлен для проверки'}
+$('jar').onclick=()=>run(null);
+$('paths').onclick=e=>{
+ const b=e.target.closest('button');
+ if(b&&!b.disabled)run(paths[Number(b.dataset.path)]);
+};
+async function run(root){
+ const id=++generation;
+ const searching=busy==='search';
  setMode('scan');window.scrollTo(0,0);
+ if(searching){await invoke('cancel',{search:true}).catch(notify);$('searchInfo').textContent='Поиск остановлен'}
  const chan=new Channel();
  chan.onmessage=([i,n,name])=>{
- if(busy!=='scan')return;
+ if(busy!=='scan'||id!==generation)return;
  $('lead').textContent=name;
- if(n){$('state').textContent='Файлы · '+num(i)+' из '+num(n);$('progress').max=n;$('progress').value=i}
+ if(n){$('state').textContent='Файлы · '+num(i)+' / '+num(n);$('progress').max=n;$('progress').value=i}
  };
  try{
- const r=await invoke('check',{root,online:$('online').checked,onEvent:chan});
- if(r.stopped){notify('Проверка остановлена. Снимок не изменён.');return}
- report=r;page=0;for(let id of ['category','severity','query'])$(id).value='';
- summary();results();tab(true);
+ const r=root?await invoke('check',{root,online:$('online').checked,history:$('history').checked,external:$('external').checked,onEvent:chan}):await invoke('check_jar');
+ if(!r)return;
+ if(r.stopped){notify('Проверка остановлена');return}
+ report=r;summary();changeView(r.items.some(direct)?'signals':'all');tab(true);
  }catch(e){notify(e)}finally{setMode('')}
-};
+}
+const direct=i=>i.hits.some(h=>['file','runtime','feature'].includes(h.category)&&h.level>=2);
+const groups={signals:'Совпадения',agents:'JVM',review:'Замечания',chat:'Чат',past:'История',all:'Все файлы'};
+function list(key){
+ if(key==='past')return report.history.map(p=>({path:p.path,date:p.date,description:date(p.date),kind:'past',hits:[{...p,level:1,positions:p.line?[p.line]:[],count:1}],level:1}));
+ return report.items.filter(i=>key==='signals'?direct(i):key==='agents'?i.hits.some(h=>h.category==='agent'):key==='review'?i.hits.some(h=>h.category==='other'&&h.level>=2)&&!direct(i):key==='chat'?i.hits.some(h=>h.category==='chat'):true)
+}
+function changeView(key){
+ mode=key;page=0;for(let id of ['category','severity','query'])$(id).value='';
+ $('tabs').innerHTML=Object.entries(groups).filter(([k])=>!report.standalone||!['chat','past'].includes(k)).map(([k,name])=>'<button data-group="'+k+'" class="'+(k===key?'selected':'')+'">'+name+' <span>'+num(list(k).length)+'</span></button>').join('');
+ $('hint').textContent=({signals:'Совпадение JAR не доказывает запуск.',agents:'Подключение агента само по себе не доказывает использование чита.',chat:'Упоминания в чате не подтверждают запуск.',past:'Совпадения прошлых проверок, которых нет в текущем отчёте.',review:'Изменения файлов, ошибки чтения и сбои игры.'})[key]||'';
+ $('category').hidden=key==='past';$('severity').hidden=key!=='all';
+ results();
+}
+$('tabs').onclick=e=>{let b=e.target.closest('button');if(b)changeView(b.dataset.group)};
 function summary(){
  const a=report.items;
+ let info=[date(report.date),num(a.filter(x=>x.hash&&(!report.external_count||x.kind!=='external')).length)+' файлов',num(a.reduce((n,x)=>n+x.lines,0))+' строк'];
+ if(report.external_count)info.push('JAR в загрузках · '+report.external_count);
+ if(!report.standalone)info.push(report.previous?'Снимок от '+date(report.previous):'Без снимка');
  const partial=a.filter(x=>x.partial).length;
- $('summary').innerHTML='<div id="rootPath" title="'+esc(report.root)+'">'+esc(report.root)+'</div>'+date(report.date)+' &nbsp; · &nbsp; '+(report.previous?'Снимок от '+date(report.previous):'Без снимка · подлинность исходных логов не подтверждена')+' &nbsp; · &nbsp; Modrinth '+(report.online?'включён':'выключен')+
- '<div>Сигнатуры и аномалии требуют проверки контекста. Совпадение не доказывает использование чита.</div>'+
+ $('summary').innerHTML='<div id="rootPath" title="'+esc(report.root)+'">'+esc(report.root)+'</div>'+info.join(' &nbsp; / &nbsp; ')+
  (partial?'<div class="l2">Проверены не полностью · '+partial+'</div>':'')+report.warnings.map(x=>'<div class="l2">'+esc(x)+'</div>').join('');
- $('stats').innerHTML=card('folder',num(a.filter(x=>x.hash).length),'Файлов прочитано')+card('doc',num(a.reduce((n,x)=>n+x.lines,0)),'Строк текста')+card('cube',num(a.filter(x=>x.origin).length),'Архивов модов')+card('crash',num(a.filter(x=>x.level>=2).length),'Требуют внимания');
- $('snapshot').disabled=partial>0||!a.some(x=>x.hash)||report.warnings.some(w=>w.startsWith('Не прочитано'));
+ $('snapshot').hidden=report.standalone;
+ $('snapshot').disabled=a.some(i=>i.kind!=='external'&&i.partial)||!a.some(i=>i.kind!=='external'&&i.hash)||report.warnings.some(w=>w.startsWith('Не прочитано'));
 }
-const levels=['Без замечаний','Сведения','Проверить','Высокий риск'];
 function detail(i){
- const parts=i.path.split('/'),base=parts.pop();
- const kind=modules[i.kind];
- return '<details><summary><span class="badge">'+icon(kind[0],21)+'</span><div class="file"><strong title="'+esc(i.path)+'">'+esc(base)+'</strong><small>'+esc([kind[1],i.description,i.origin,i.lines?num(i.lines)+' стр.':'',i.classes?num(i.classes)+' кл.':''].filter(Boolean).join(' · '))+'</small></div><span class="tag l'+i.level+'">'+(i.partial?'Неполная проверка':levels[i.level])+'</span>'+icon('down')+'</summary><div class="details">'+
- i.hits.slice().sort((a,b)=>b.level-a.level).map(h=>'<p class="hit l'+h.level+'">'+(h.line?'<b>Стр. '+num(h.line)+'</b> · ':'')+esc(h.message)+(h.count>1?' (×'+num(h.count)+')':'')+'</p>').join('')+
- '<p>'+esc(i.path)+(i.hash?' · '+num(i.size)+' байт':'')+'</p>'+(i.origin?'<p>'+esc(i.origin)+'</p>':'')+(i.hash?'<p>SHA-512 &nbsp; <code>'+esc(i.hash)+'</code></p>':'')+'</div></details>';
+ const base=i.path.split(/[\\/]/).pop();
+ const sorted=i.hits.slice().sort((a,b)=>b.level-a.level);
+ const top=mode==='chat'?sorted.find(h=>h.category==='chat'):mode==='agents'?sorted.find(h=>h.category==='agent'):sorted.find(h=>h.category!=='other'&&h.level>=2)||sorted[0];
+ const tag=mode==='agents'?'Агент JVM':mode==='past'?'Ранее':mode==='chat'?'Чат':i.partial?'Неполный анализ':({file:'Файл',runtime:'Событие',agent:'Агент JVM',feature:'Модуль',chat:'Чат',mention:'Упоминание'})[top?.category]||(['Без замечаний','Сведения',i.kind==='crash'?'Сбой':'Замечание','Высокий риск'][i.level]);
+ const caption=[kinds[i.kind],i.description,top?.message||i.origin||'',top?.line?'стр. '+num(top.line):''].filter(Boolean).join(' · ');
+ return '<details><summary><div class="file"><strong title="'+esc(i.path)+'">'+esc(base)+'</strong><small title="'+esc(caption)+'">'+esc(caption)+'</small></div><span class="tag l'+(mode==='chat'?1:i.level)+'">'+tag+'</span>'+icon('down')+'</summary><div class="details">'+
+ sorted.map(h=>'<div class="hit l'+h.level+'">'+esc(h.message)+(h.count>1?' (×'+num(h.count)+')':'')+(h.positions.length?'<small>Стр. '+h.positions.map(num).join(', ')+(h.count>h.positions.length?' …':'')+'</small>':'')+'</div>').join('')+
+ '<p>'+esc(i.path)+(i.hash?' · '+num(i.size)+' байт':'')+(i.lines?' · '+num(i.lines)+' строк':'')+(i.classes?' · '+num(i.classes)+' классов':'')+'</p>'+
+ (i.origin?'<p>'+esc(i.origin)+'</p>':'')+(i.hash?'<p>SHA-512 &nbsp; <code>'+esc(i.hash)+'</code></p>':'')+'</div></details>';
 }
 function results(){
  const q=$('query').value.toLowerCase().trim(),cat=$('category').value,sev=$('severity').value;
- const all=report.items.filter(i=>(!cat||cat===i.kind)&&(!sev||(sev==='review'?i.level>=2:sev==='partial'?i.partial:i.level===Number(sev)))&&(!q||[i.path,i.description,i.hash,i.origin,...i.hits.map(h=>h.message)].some(s=>s.toLowerCase().includes(q))));
+ const all=list(mode).filter(i=>(!cat||cat===i.kind)&&(!sev||(sev==='review'?i.level>=2:sev==='partial'?i.partial:i.hits.some(h=>h.category===sev)))&&(!q||[i.path,i.description,i.hash,i.origin,...i.hits.map(h=>h.message)].some(s=>s?.toLowerCase().includes(q))));
  let first=page*60;
- $('results').innerHTML=all.slice(first,first+60).map(detail).join('')||'<div class="empty">'+(report.items.length?'По выбранным условиям ничего не найдено':'В папке нет файлов для проверки. Убедитесь, что выбрана папка сборки.')+'</div>';
+ $('results').innerHTML=all.slice(first,first+60).map(detail).join('')||'<div class="empty">'+(!report.items.length&&mode==='all'?'Нет файлов для проверки':'Нет совпадений')+'</div>';
  $('range').textContent=all.length?(first+1)+'–'+Math.min(first+60,all.length)+' из '+num(all.length):'';
+ $('prev').hidden=$('next').hidden=all.length<=60;
  $('prev').disabled=!page;$('next').disabled=first+60>=all.length;
 }
 for(let id of ['category','severity','query'])$(id).oninput=()=>{page=0;results()};
-for(let id of ['prev','next'])$(id).onclick=()=>{page+=id==='prev'?-1:1;results();$('category').scrollIntoView()};
-$('snapshot').onclick=()=>$('confirm').showModal();
+for(let id of ['prev','next'])$(id).onclick=()=>{page+=id==='prev'?-1:1;results();$('tabs').scrollIntoView()};
+$('snapshot').onclick=()=>$('confirm').showModal();$('no').onclick=()=>$('confirm').close();
 $('yes').onclick=async()=>{
  $('confirm').close();
- try{await invoke('save_snapshot');$('snapshot').disabled=true;notify('Снимок сохранён. Следующая проверка сравнит файлы с ним.')}catch(e){notify(e)}
+ try{await invoke('save_snapshot');$('snapshot').disabled=true;notify('Снимок сохранён')}catch(e){notify(e)}
 };
 $('export').onclick=async()=>{try{if(await invoke('export_report'))notify('Отчёт сохранён')}catch(e){notify(e)}};
