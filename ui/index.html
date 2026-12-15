@@ -5,8 +5,8 @@
 </head><body>
 <header><div class="wrap bar">
 <div class="brand"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M2 8V2h6m8 0h6v6M2 16v6h6m8 0h6v-6M6.5 12l3.5 3.5L18 8"/></svg>WhatFuckCheck</div>
-<nav><button id="homeTab" class="selected">Сканер</button><button id="jvmTab">Сеанс JVM</button><button id="reportTab" disabled>Отчёт</button></nav>
-<small>v1.2.0</small>
+<nav><button id="homeTab" class="selected">Сканер</button><button id="jvmTab">Проверка JVM</button><button id="reportTab" disabled>Отчёт</button></nav>
+<small>v1.3.0</small>
 </div></header>
 <main class="wrap">
 <section id="home">
@@ -17,7 +17,7 @@
 <div class="row options">
 <label title="Поиск на фиксированных дисках помимо известных папок"><input type="checkbox" id="deep" checked> Все диски</label>
 <label title="Искать совпадения в JAR непосредственно в папке Downloads. Хеши этих файлов остаются на компьютере."><input type="checkbox" id="external" checked> JAR в загрузках</label>
-<label title="Сверять пути распознанных JAR с доступными журналами запуска Windows и Java Prefetch. Данные не отправляются."><input type="checkbox" id="traces" checked> Следы Java</label>
+<label title="Проверять доступные журналы Windows, включая события до удаления JAR, и Java Prefetch. Данные остаются на компьютере."><input type="checkbox" id="traces" checked> Следы Java</label>
 <label title="Хранить локально сильные совпадения, включая путь и дату. Отключите, чтобы при проверке не читать и не пополнять историю."><input type="checkbox" id="history" checked> История</label>
 <label title="Отправлять только SHA-512 модов сборки на api.modrinth.com"><input type="checkbox" id="online"> Modrinth</label>
 </div>
@@ -27,16 +27,16 @@
 </section>
 <section id="jvm" hidden>
 <div class="row heading"><h1>Проверка инжекта</h1><button id="refreshJvm">Обновить</button></div>
-<small>Выберите процесс Minecraft. Чтобы найти следы после выгрузки, начните запись до подключения агента.</small>
+<small>Выберите запущенный Minecraft. Предварительная запись и исходный JAR не нужны.</small>
 <div class="row" id="jvmControls">
 <select id="pid" aria-label="Процесс Java"></select>
-<button id="quick">Проверить сейчас</button><button id="record" class="primary">Начать запись</button>
+<button id="quick" class="primary">Проверить сейчас</button>
 <button id="finish" class="primary" hidden>Завершить и проверить</button></div>
 <small id="jvmStatus" role="status"></small>
-<label><input id="jvmDownloads" type="checkbox"> Сверять SHA-512 образца с JAR в загрузках во время записи</label>
+<details id="moreJvm"><summary>Запись будущих событий и файлы JFR</summary><div class="row"><button id="record">Начать запись</button><label><input id="jvmDownloads" type="checkbox"> Сверять SHA-512 образца с JAR в загрузках во время записи</label></div>
 <div class="row heading"><h2>Записи на этом компьютере</h2><button id="importJfr"><i data-i="file"></i>Открыть JFR</button></div>
 <div id="sessions" class="box"></div>
-<small>Запись длится до 2 часов. Файлы JFR могут содержать личные данные.</small>
+<small>Запись длится до 2 часов. Файлы JFR могут содержать личные данные.</small></details>
 </section>
 <section id="report" hidden>
 <div class="row heading"><button id="back" aria-label="К сканеру"><i data-i="back"></i></button><h1>Отчёт</h1>
@@ -45,8 +45,8 @@
 <div id="summary"></div>
 <div id="tabs" class="row"></div>
 <div class="filters row"><input id="query" type="search" placeholder="Поиск по файлу, хешу или находке" aria-label="Поиск">
-<select id="category" aria-label="Категория"><option value="">Все источники</option><option value="mods">Моды</option><option value="logs">Логи</option><option value="crash">Краши</option><option value="config">Конфиги</option><option value="external">Внешние JAR</option></select>
-<select id="severity" aria-label="Важность"><option value="">Все результаты</option><option value="file">Совпадение JAR</option><option value="runtime">События клиента</option><option value="attach">Подключение</option><option value="detach">Выгрузка</option><option value="launch">Запуск JAR</option><option value="access">Обращение Java</option><option value="agent">Агенты JVM</option><option value="feature">Модули</option><option value="chat">Чат</option><option value="mention">Упоминания</option><option value="review">Требуют внимания</option><option value="partial">Неполная проверка</option></select></div>
+<select id="category" aria-label="Категория"><option value="">Все источники</option><option value="mods">Моды</option><option value="logs">Логи</option><option value="crash">Краши</option><option value="config">Конфиги</option><option value="windows">Windows</option><option value="external">Внешние JAR</option></select>
+<select id="severity" aria-label="Важность"><option value="">Все результаты</option><option value="file">Совпадение JAR</option><option value="runtime">События клиента</option><option value="attach">Подключение</option><option value="detach">Выгрузка</option><option value="launch">Запуск JAR</option><option value="access">Обращение Java</option><option value="process_link">Связь процессов</option><option value="prior_launch">Запуск до удаления</option><option value="deleted_sample">Удалённый образец</option><option value="past_classes">Классы JVM</option><option value="agent">Агенты JVM</option><option value="feature">Модули</option><option value="chat">Чат</option><option value="mention">Упоминания</option><option value="review">Требуют внимания</option><option value="partial">Неполная проверка</option></select></div>
 <div id="hint"></div><div id="results" class="box"></div>
 <div class="row pages"><small id="range"></small><button id="prev">Назад</button><button id="next">Далее</button></div>
 </section></main>

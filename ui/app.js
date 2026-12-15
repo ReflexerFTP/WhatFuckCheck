@@ -13,7 +13,7 @@ document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=icon(e.dataset.i));
 const esc=s=>String(s).replace(/[\u202a-\u202e\u2066-\u2069]/g,'�').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const num=n=>n.toLocaleString('ru-RU');
 const date=t=>new Date(t*1000).toLocaleString('ru-RU');
-const kinds={logs:'Логи',mods:'Моды',external:'Внешний JAR',config:'Конфиг',crash:'Сбой'};
+const kinds={windows:'Windows',logs:'Логи',mods:'Моды',external:'Внешний JAR',config:'Конфиг',crash:'Сбой'};
 const settings=['deep','external','traces','history','online'];
 let paths=[],report=null,busy='',ran=false,page=0,timer,generation=0,mode='all';
 function notify(s){$('toast').textContent=String(s);$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
@@ -48,7 +48,7 @@ function renderJvm(info){
  $('finish').disabled=$('importJfr').disabled=!jdk;
  $('jvmStatus').textContent=!jdk?'Установите JDK 21 или новее в Program Files.':active?
   'Идёт запись · PID '+pid+' · с '+new Date(Number(active.split('_')[2].split('.')[0])).toLocaleTimeString('ru-RU'):
-  !processes.length?'Запустите Minecraft и нажмите «Обновить».':'Быстрая проверка видит текущее состояние JVM. Прошлые события могут быть недоступны.';
+  !processes.length?'Запустите Minecraft и нажмите «Обновить».':'Проверяются классы и недавние события текущего запуска. История JVM ограничена.';
  $('sessions').innerHTML=sessions.map(file=>{
   const m=/^WFC_(\d+)_(\d+)\.jfr$/.exec(file);
   const label=m?new Date(Number(m[2])).toLocaleString('ru-RU')+' · PID '+m[1]:file;
@@ -65,7 +65,7 @@ async function handleJvm(action,file=''){
  try{
   if(action!=='refresh'){
    const r=await invoke('jvm_action',{action,pid:Number($('pid').value),file,downloads:$('jvmDownloads').checked});
-   if(r){report=r;summary();changeView('all');tab(true)}
+   if(r){if(action==='finish')$('moreJvm').open=true;report=r;summary();changeView('all');tab(true)}
   }
  }catch(e){error=String(e)}
  try{renderJvm(await invoke('jvm_info'))}
@@ -145,11 +145,11 @@ async function run(root){
  report=r;summary();changeView(r.items.some(direct)?'signals':'all');tab(true);
  }catch(e){notify(e)}finally{setMode('')}
 }
-const direct=i=>i.hits.some(h=>['file','runtime','feature','attach','detach','launch','access'].includes(h.category)&&h.level>=2);
+const direct=i=>i.hits.some(h=>['process_link','prior_launch','deleted_sample','past_classes','file','runtime','feature','attach','detach','launch','access'].includes(h.category)&&h.level>=2);
 const groups={signals:'Совпадения',agents:'JVM',review:'Замечания',chat:'Чат',past:'История',all:'Все файлы'};
 function list(key){
  if(key==='past')return report.history.map(p=>({path:p.path,date:p.date,description:date(p.date),kind:'past',hits:[{...p,level:1,positions:p.line?[p.line]:[],count:1}],level:1}));
- return report.items.filter(i=>key==='signals'?direct(i):key==='agents'?i.hits.some(h=>['agent','launch','access','attach','detach'].includes(h.category)):key==='review'?i.hits.some(h=>h.category==='other'&&h.level>=2)&&!direct(i):key==='chat'?i.hits.some(h=>h.category==='chat'):true)
+ return report.items.filter(i=>key==='signals'?direct(i):key==='agents'?i.hits.some(h=>['agent','launch','access','attach','detach','process_link','deleted_sample','prior_launch','name_only','past_classes'].includes(h.category)):key==='review'?i.hits.some(h=>h.category==='other'&&h.level>=2)&&!direct(i):key==='chat'?i.hits.some(h=>h.category==='chat'):true)
 }
 function changeView(key){
  mode=key;page=0;for(let id of ['category','severity','query'])$(id).value='';
@@ -166,13 +166,14 @@ function changeView(key){
 $('tabs').onclick=e=>{let b=e.target.closest('button');if(b)changeView(b.dataset.group)};
 function summary(){
  const a=report.items;
- $('back').setAttribute('aria-label',isJvm()?'К записям JVM':'К сканеру');
+ $('back').setAttribute('aria-label',isJvm()?'К проверке JVM':'К сканеру');
  if(isJvm()){
   $('snapshot').hidden=true;
   const events=a[0].hits.map(h=>h.category);
+  const classes=events.includes('class_set')||events.includes('past_classes');
   const strong=events.includes('dd_link')||events.includes('dd_stack');
-  const title=strong?'Есть признаки связи с Doomsday':events.includes('dynamic')?'Динамический агент · связь с Doomsday не установлена':events.includes('class_set')?'Совпадение классов · инжект не подтверждён':'Инжект Doomsday не подтверждён';
-  $('summary').innerHTML='<div class="verdict l'+(strong?3:events.includes('dynamic')||events.includes('class_set')?2:1)+'">'+title+'</div>'+
+  const title=strong?'Есть признаки связи с Doomsday':events.includes('dynamic')?'Динамический агент · связь с Doomsday не установлена':classes?'Совпадение с классами Doomsday · нужна проверка':a[0].partial?'Недостаточно данных для вывода':'Инжект Doomsday не подтверждён';
+  $('summary').innerHTML='<div class="verdict l'+(strong?3:events.includes('dynamic')||classes||a[0].partial?2:1)+'">'+title+'</div>'+
    '<div class="sessionInfo">'+esc(report.root)+'<div>'+esc(report.trace_status.join(' / '))+'</div>'+
    (a[0].partial?'<div class="l2">Запись проверена не полностью</div>':'')+report.warnings.map(x=>'<div class="l2">'+esc(x)+'</div>').join('')+'</div>';
   return;
@@ -182,7 +183,7 @@ function summary(){
  if(report.external_count)info.push('JAR в загрузках · '+report.external_count);
  const events=a.flatMap(x=>x.hits.map(h=>h.category));
  const traceInfo=report.trace_status.length?'<div>'+esc(report.trace_status.join(' / '))+'</div>':'';
- let activity=events.includes('detach')?'Есть запись о выгрузке':events.includes('attach')?'Есть запись о подключении':events.includes('launch')?'Найден запуск JAR по пути. Инжект не подтверждён.':events.includes('access')?'Java обращалась к пути JAR. Инжект не подтверждён.':report.standalone?'Запуск не установлен':'Прямых записей об инжекте не найдено';
+ let activity=events.includes('process_link')?'Связь с процессом Minecraft · проверьте детали':events.includes('detach')?'Есть запись о выгрузке':events.includes('attach')?'Есть запись о подключении':events.includes('past_classes')?'В журнале JVM совпала группа классов':events.includes('prior_launch')?'Найден запуск по пути удалённого образца · инжект не подтверждён':events.includes('deleted_sample')?'Зафиксировано удаление образца Doomsday · инжект не подтверждён':events.includes('launch')?'Найден запуск JAR по пути. Инжект не подтверждён.':events.includes('access')?'Java обращалась к пути JAR. Инжект не подтверждён.':report.standalone?'Запуск не установлен':'Прямых записей об инжекте не найдено';
  if(!report.trace_status.length&&report.standalone)activity='Проверено содержимое JAR';
  info.push(activity);
  if(!report.standalone)info.push(report.previous?'Снимок от '+date(report.previous):'Без снимка');
@@ -195,8 +196,8 @@ function summary(){
 function detail(i){
  const base=i.path.split(/[\\/]/).pop();
  const sorted=i.hits.slice().sort((a,b)=>b.level-a.level);
- const top=mode==='chat'?sorted.find(h=>h.category==='chat'):mode==='agents'?sorted.find(h=>['access','launch','attach','detach','agent'].includes(h.category)):sorted.find(h=>h.category!=='other'&&h.level>=2)||sorted[0];
- const tag=mode==='past'?'Ранее':mode==='chat'?'Чат':i.partial?'Неполный анализ':({file:'JAR',access:'Обращение',launch:'Запуск JAR',attach:'Подключение',detach:'Выгрузка',runtime:'Событие',agent:'Агент JVM',feature:'Модуль',chat:'Чат',mention:'Упоминание'})[top?.category]||(['Без замечаний','Сведения',i.kind==='crash'?'Сбой':'Замечание','Высокий риск'][i.level]);
+ const top=mode==='chat'?sorted.find(h=>h.category==='chat'):mode==='agents'?sorted.find(h=>['access','launch','attach','detach','agent','process_link','deleted_sample','prior_launch','name_only','past_classes'].includes(h.category)):sorted.find(h=>h.category!=='other'&&h.level>=2)||sorted[0];
+ const tag=mode==='past'?'Ранее':mode==='chat'?'Чат':i.partial?'Неполный анализ':({process_link:'Связь процессов',deleted_sample:'Удаление',name_only:'Только имя',prior_launch:'Запуск до удаления',past_classes:'Классы JVM',file:'JAR',access:'Обращение',launch:'Запуск JAR',attach:'Подключение',detach:'Выгрузка',runtime:'Событие',agent:'Агент JVM',feature:'Модуль',chat:'Чат',mention:'Упоминание'})[top?.category]||(['Без замечаний','Сведения',i.kind==='crash'?'Сбой':'Замечание','Высокий риск'][i.level]);
  const caption=[kinds[i.kind],i.description&&top?.message?.startsWith(i.description)?'':i.description,top?.message||i.origin||'',top?.line?'стр. '+num(top.line):''].filter(Boolean).join(' · ');
  return '<details><summary><div class="file"><strong title="'+esc(i.path)+'">'+esc(base)+'</strong><small title="'+esc(caption)+'">'+esc(caption)+'</small></div><span class="tag l'+(mode==='chat'?1:i.level)+'">'+tag+'</span>'+icon('down')+'</summary><div class="details">'+
  sorted.map(h=>'<div class="hit l'+h.level+'">'+esc(h.message)+(h.count>1?' (×'+num(h.count)+')':'')+(h.positions.length?'<small>Стр. '+h.positions.map(num).join(', ')+(h.count>h.positions.length?' …':'')+'</small>':'')+'</div>').join('')+

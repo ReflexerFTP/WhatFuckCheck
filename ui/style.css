@@ -30,7 +30,13 @@ h1{font-size:25px;font-weight:600;letter-spacing:-.65px;margin-right:auto}
 #jvm h2{margin-right:auto;font-size:17px;font-weight:580}
 #jvmControls{margin:20px 0 12px}
 #pid{flex:1}
-#jvm label{font-size:13px;color:#c0c3ca;margin:12px 0 34px}
+#jvm label{font-size:13px;color:#c0c3ca}
+#moreJvm{margin-top:32px;border-top:1px solid var(--edge)}
+#moreJvm summary{padding:16px 0;color:var(--muted)}
+#moreJvm summary:before{content:'+'}
+#moreJvm[open] summary{background:none}
+#moreJvm[open] summary:before{content:'−'}
+#moreJvm>.row:first-of-type{margin:4px 0 26px;gap:18px}
 #sessions{margin-bottom:12px}
 #sessions .entry{padding-block:11px}
 #jvmTab.recording::after{content:"";width:7px;height:7px;border-radius:50%;background:#ff8585}

@@ -1,5 +1,6 @@
 //! Evidence from the selected local JVM and saved Flight Recorder sessions.
 //! No agent is installed. jcmd starts only the built-in recorder requested by the user.
+pub(crate) mod past;
 use crate::{
     detection::DOOMSDAY,
     engine::{Item, Report},
@@ -646,6 +647,12 @@ pub async fn jvm_action(
         let _g = super::start(&st.scanning, &st.scan_stop)?;
         let root = storage(&app)?;
         let bin = jdk()?;
+        if action == "quick" {
+            let r = past::inspect(&bin, pid)?;
+            let json = serde_json::to_value(&r).map_err(|e| e.to_string())?;
+            *st.last.lock().unwrap() = Some(r);
+            return Ok(Some(json));
+        }
         let (path, session) = match action.as_str() {
             "import" => {
                 let Some(p) = rfd::FileDialog::new()
@@ -680,23 +687,17 @@ pub async fn jvm_action(
                 *app.state::<Active>().0.lock().unwrap() = None;
                 (p, Some(s))
             }
-            "start" | "quick" => {
+            "start" => {
                 if app.state::<Active>().0.lock().unwrap().is_some() {
                     return Err("Завершите текущую запись".into());
                 }
                 let s = start(&bin, &root, pid, downloads)?;
                 let filename = format!("{}.jfr", s.id());
                 *app.state::<Active>().0.lock().unwrap() = Some(filename.clone());
-                if action == "start" {
-                    if downloads {
-                        watch(app.clone(), root.clone(), s.clone(), filename)
-                    }
-                    return Ok(None);
+                if downloads {
+                    watch(app.clone(), root.clone(), s, filename)
                 }
-                std::thread::sleep(Duration::from_millis(1200));
-                let p = finish(&bin, &root, &s)?;
-                *app.state::<Active>().0.lock().unwrap() = None;
-                (p, Some(s))
+                return Ok(None);
             }
             _ => return Err("Неизвестный режим JVM".into()),
         };
@@ -859,7 +860,17 @@ public class Fixture {
         fs::create_dir(&dir).unwrap();
         let bin = jdk().unwrap();
         let file = dir.join("Main.java");
-        fs::write(&file,b"package net.minecraft.client.main;public class Main{public static void main(String[] args)throws Exception{Thread.sleep(35000);}}").unwrap();
+        fs::write(&file,br#"package net.minecraft.client.main;
+import java.net.*;
+public class Main{
+ static void load()throws Exception{
+  try(var l=new URLClassLoader(new URL[]{Main.class.getProtectionDomain().getCodeSource().getLocation()},null)){
+    Class.forName("net.minecraft.client.main.Harmless",true,l);
+  }
+ }
+ public static void main(String[] args)throws Exception{load();System.gc();Thread.sleep(55000);}
+}
+class Harmless{}"#).unwrap();
         execute(
             command(&bin.join("javac.exe"))
                 .arg("-d")
@@ -876,6 +887,14 @@ public class Fixture {
             .unwrap();
         std::thread::sleep(Duration::from_secs(1));
         let result = (|| -> Answer<()> {
+            let before = past::inspect(&bin, child.id())?;
+            assert!(!before.items[0].partial);
+            assert_eq!(before.items[0].level, 1);
+            assert!(before
+                .trace_status
+                .iter()
+                .any(|t| t.starts_with("выгрузка · ") && !t.ends_with("· 0")));
+            assert!(entries(&dir).is_empty());
             let s = start(&bin, &dir, child.id(), false)?;
             std::thread::sleep(Duration::from_secs(1));
             let path = finish(&bin, &dir, &s)?;

@@ -186,6 +186,7 @@ pub fn scan(
     let mut blanks = 0;
     let mut local = 0;
     let crash = item.kind == "crash";
+    let mut hot_spot = crate::jvm::past::Past::default();
     let log = item.kind == "logs";
     let mut context = String::new();
     while !cancelled(stop) {
@@ -284,6 +285,9 @@ pub fn scan(
             )
         }
         let chat = (log || crash) && crate::detection::log_line(item, &text, line);
+        if crash && !chat {
+            hot_spot.observe(&text, line);
+        }
         if (log || crash) && !chat && CLEARED.is_match(&text) {
             item.add(
                 2,
@@ -402,6 +406,9 @@ pub fn scan(
             "Нет перевода строки в конце • возможна незавершённая запись",
             Some(item.lines),
         )
+    }
+    if crash {
+        hot_spot.signals(item);
     }
     if crash && !has_cause {
         item.add(

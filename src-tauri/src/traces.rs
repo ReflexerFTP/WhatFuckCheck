@@ -1,5 +1,5 @@
 //! Passive checks only. No JVM attach, agent, process memory access or audit policy changes.
-#[cfg(test)]
+mod retained;
 use crate::engine::Item;
 use crate::engine::{cancelled, Report};
 use regex::Regex;
@@ -268,36 +268,36 @@ mod events {
         s.encode_utf16().chain([0]).collect()
     }
     pub(super) fn read(
-        r: &mut Report,
-        known: &[Target],
-        stop: &AtomicBool,
         sysmon: bool,
+        query_text: &str,
+        stop: &AtomicBool,
+        mut consume: impl FnMut(&str),
     ) -> Option<(usize, usize)> {
         let channel = wide(if sysmon {
             "Microsoft-Windows-Sysmon/Operational"
         } else {
             "Security"
         });
-        let q = wide(if sysmon {
-            "*[System[EventID=1]]"
-        } else {
-            "*[System[EventID=4688]]"
-        });
-        // Channel path, newest first. Only process creation records. No subscriptions.
+        let q = wide(query_text);
+        // Existing records, newest first. No subscriptions or changes to audit policy.
         let query = unsafe { EvtQuery(0, channel.as_ptr(), q.as_ptr(), 1 | 512) };
         if query == 0 {
             return None;
         }
         let query = Owned(query);
         let mut count = 0;
-        let mut java = 0;
+        let mut skipped = 0;
         let mut buf = vec![0u16; 65536];
         while count < 5000 && !cancelled(stop) {
             let mut events = [0isize; 10];
             let mut got = 0u32;
-            if unsafe { EvtNext(query.0, 10, events.as_mut_ptr(), 500, 0, &mut got) } == 0
-                || got == 0
-            {
+            if unsafe { EvtNext(query.0, 10, events.as_mut_ptr(), 500, 0, &mut got) } == 0 {
+                if std::io::Error::last_os_error().raw_os_error() != Some(259) {
+                    skipped += 1;
+                }
+                break;
+            }
+            if got == 0 {
                 break;
             }
             for h in events.into_iter().take(got as usize) {
@@ -318,34 +318,79 @@ mod events {
                     && used as usize <= buf.len() * 2
                 {
                     let xml = String::from_utf16_lossy(&buf[..used as usize / 2]);
-                    if launch(&xml, sysmon, r, known) {
-                        java += 1
-                    }
+                    consume(&xml);
+                } else {
+                    skipped += 1;
                 }
             }
         }
-        Some((count, java))
+        Some((count, skipped))
     }
 }
 pub fn inspect(r: &mut Report, stop: &AtomicBool) {
     let known = targets(r);
-    if known.is_empty() {
-        r.trace_status
-            .push("Нет распознанных JAR для сверки с Windows".into());
+    if !known.is_empty() {
+        if let Some(dir) = std::env::var_os("SystemRoot") {
+            let info = prefetch(&Path::new(&dir).join("Prefetch"), r, &known, stop);
+            r.trace_status.push(info)
+        }
+    } else if r.standalone {
         return;
     }
-    if let Some(dir) = std::env::var_os("SystemRoot") {
-        let info = prefetch(&Path::new(&dir).join("Prefetch"), r, &known, stop);
-        r.trace_status.push(info)
-    }
     #[cfg(windows)]
-    for sysmon in [false, true] {
-        let label = if sysmon { "Sysmon" } else { "4688" };
-        let info = match events::read(r, &known, stop, sysmon) {
-            Some((n, j)) => format!("{label} · {n} событий, Java с аргументами · {j}"),
-            None => format!("{label} недоступен"),
-        };
-        r.trace_status.push(info)
+    {
+        let mut past = retained::Evidence::default();
+        let scoped = !r.standalone;
+        let mut deleted = false;
+        if scoped {
+            match events::read(true, "*[System[(EventID=23 or EventID=26)]]", stop, |xml| {
+                past.deletion(xml)
+            }) {
+                Some((n, missed)) => {
+                    deleted = past.has_deletions();
+                    r.trace_status.push(format!("Sysmon · удалений {n}"));
+                    if missed > 0 || n >= 5000 {
+                        r.warnings.push("Журнал удалений прочитан частично".into())
+                    }
+                }
+                None => r
+                    .trace_status
+                    .push("Sysmon · журнал удалений недоступен".into()),
+            }
+        }
+        for sysmon in [false, true] {
+            if cancelled(stop) {
+                return;
+            }
+            let label = if sysmon { "Sysmon" } else { "4688" };
+            let query = if !sysmon {
+                "*[System[EventID=4688]]"
+            } else if deleted {
+                "*[System[(EventID=1 or EventID=8)]]"
+            } else {
+                "*[System[EventID=1]]"
+            };
+            let mut java = 0;
+            let info = match events::read(sysmon, query, stop, |xml| {
+                if scoped {
+                    past.process(xml, sysmon, &r.root)
+                }
+                if launch(xml, sysmon, r, &known) {
+                    java += 1;
+                }
+            }) {
+                Some((n, missed)) => {
+                    if missed > 0 || n >= 5000 {
+                        r.warnings
+                            .push(format!("{label} · проверены не все события"))
+                    }
+                    format!("{label} · {n} событий, Java с аргументами · {java}")
+                }
+                None => format!("{label} недоступен"),
+            };
+            r.trace_status.push(info);
+        }
+        past.append(r);
     }
 }
 #[cfg(test)]

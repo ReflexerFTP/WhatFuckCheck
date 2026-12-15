@@ -65,6 +65,31 @@ fn archive_and_crash() {
         .any(|h| h.message.contains("память")));
 }
 #[test]
+fn first_check_without_jar_or_history() {
+    let d = fixture();
+    let lines = ["f", "n", "l", "g"]
+        .iter()
+        .map(|c| format!("Event: 24.801 Thread 0x12 Unloading class 0x001 'net/java/{c}'\n"))
+        .collect::<String>();
+    fs::write(d.path().join("hs_err_pid100.log"), lines).unwrap();
+    let report = run(&d);
+    assert!(report
+        .items
+        .iter()
+        .any(|i| i.kind == "crash" && i.hits.iter().any(|h| h.category == "past_classes")));
+    assert!(report.history.is_empty());
+}
+#[test]
+#[ignore = "read existing local Windows event channels without a JAR"]
+fn windows_without_file() {
+    let mut r = Report::default();
+    let stop = AtomicBool::new(false);
+    crate::traces::inspect(&mut r, &stop);
+    println!("Available channels: {:?}", r.trace_status);
+    assert!(r.trace_status.iter().any(|s| s.starts_with("4688")));
+    assert!(r.trace_status.iter().any(|s| s.starts_with("Sysmon")));
+}
+#[test]
 fn snapshot_change() {
     let d = fixture();
     let p = d.path();
