@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>WhatFuckCheck</title>
+<link rel="stylesheet" href="style.css"><script defer src="island.js"></script><script defer src="app.js"></script></head>
+<body>
+<header><div class="wrap bar">
+<div class="brand"><svg viewBox="0 0 36 36" width="32" height="32"><path fill="#d8c6ff" d="M3 9 18 1l15 8-15 8z"/><path fill="#a281ff" d="M2 11l15 8v16L2 27z"/><path fill="#764de5" d="M19 19l15-8v16l-15 8z"/><path d="m22 24 3 2 6-9" stroke="white" fill="none" stroke-width="2.3"/></svg>WhatFuckCheck</div>
+<nav><button id="homeTab" class="selected"><i data-i="scan"></i>Сканер</button><button id="reportTab" disabled><i data-i="doc"></i>Отчёт</button></nav>
+<button id="prefs" class="icon" title="Настройки" aria-label="Настройки"><i data-i="gear"></i></button>
+</div></header>
+<main class="wrap">
+<section id="home">
+<div class="hero">
+<svg id="island" viewBox="0 0 460 284" overflow="visible" aria-hidden="true"></svg>
+<div class="intro"><div class="status"><b></b><span id="state">Готов к работе</span></div>
+<h1 id="title">Проверка Minecraft</h1>
+<p id="lead">Найдите сборки на компьютере и проверьте<br>журналы игры, моды и настройки.</p>
+<div class="row"><button id="start" class="primary"><i data-i="play"></i>Старт</button><button class="secondary" id="add"><i data-i="folderPlus"></i>Выбрать папку</button></div>
+</div>
+<progress id="progress" hidden></progress>
+</div>
+<div class="head"><h2>Папки Minecraft <span class="counter" id="count">0</span></h2><span id="searchInfo"></span></div>
+<div id="paths" class="box"></div>
+<div class="head"><h2>Что проверяем</h2><button class="plain" id="network"></button></div>
+<div class="grid" id="modules"></div>
+</section>
+<section id="report" hidden>
+<div class="head reportHead"><h1>Результаты проверки</h1><div class="row"><button class="secondary" id="snapshot"><i data-i="camera"></i>Снимок</button><button class="primary" id="export"><i data-i="save"></i>Экспорт JSON</button></div></div>
+<div id="summary"></div>
+<div class="grid" id="stats"></div>
+<div class="filters"><input id="query" type="search" placeholder="Поиск по файлам и находкам" aria-label="Поиск"><select id="category" aria-label="Категория"><option value="">Все категории</option><option value="mods">Моды</option><option value="logs">Логи</option><option value="crash">Краши</option><option value="config">Конфиги</option></select>
+<select id="severity" aria-label="Важность"><option value="">Все файлы</option><option value="review">Требуют внимания</option><option value="3">Высокий риск</option><option value="2">Проверить</option><option value="1">Сведения</option><option value="0">Без замечаний</option><option value="partial">Неполная проверка</option></select></div>
+<div id="results" class="box"></div>
+<div class="head pages"><span id="range"></span><div class="row"><button id="prev" class="secondary">Назад</button><button id="next" class="secondary">Далее</button></div></div>
+</section>
+<footer><span><i data-i="shield"></i>Файлы игры открываются только для чтения</span><span>WhatFuckCheck &nbsp; v1.0.0</span></footer>
+</main>
+<dialog id="settings"><div class="head"><h2>Настройки проверки</h2><button class="icon close" aria-label="Закрыть"><i data-i="close"></i></button></div>
+<label><span><strong>Поиск на всех локальных дисках</strong><small>После стандартных папок программа обойдёт доступные каталоги. Это может занять несколько минут.</small></span><input id="deep" type="checkbox" checked></label>
+<label><span><strong>Сверять моды с Modrinth</strong><small>При проверке сборки на api.modrinth.com отправляются только SHA-512 модов. Сервер также видит ваш IP. Совпадение подтверждает версию файла, но не гарантирует безопасность.</small></span><input id="online" type="checkbox"></label>
+<p>Снимки хранятся локально. Без доверенного снимка невозможно доказать, что все строки лога остались на месте.</p>
+<button class="primary close">Готово</button></dialog>
+<dialog id="confirm"><h2>Сохранить снимок?</h2><p>Хеши и имена файлов этой сборки станут основой следующего сравнения. Старый снимок будет заменён. Сохраняйте его, только если доверяете текущему состоянию.</p><div class="row"><button class="primary" id="yes">Сохранить</button><button class="secondary close">Отмена</button></div></dialog>
+<div id="toast" role="status" hidden></div></body></html>

@@ -1,0 +1,10 @@
+/src-tauri/target/
+/src-tauri/gen/
+/target/
+*.exe
+*.log
+*.jar
+.env
+.vscode/
+.idea/
+.DS_Store
